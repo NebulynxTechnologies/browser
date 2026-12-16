@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Lynxion</string>
+    <string name="omnibox_hint">Search DuckDuckGo or insert a link</string>
+</resources>

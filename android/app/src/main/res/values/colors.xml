@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="lynxion_bg_dark">#141416</color>
+    <color name="lynxion_surface_dark">#1D1D20</color>
+    <color name="lynxion_surface_elevated_dark">#27272B</color>
+    <color name="lynxion_border_dark">#2E2E34</color>
+    <color name="lynxion_text_dark">#F4F4F6</color>
+    <color name="lynxion_muted_dark">#9A9AA4</color>
+    <color name="lynxion_accent_blue">#3B82F6</color>
+</resources>

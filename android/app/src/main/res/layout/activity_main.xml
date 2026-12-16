@@ -1,0 +1,391 @@
+<?xml version="1.0" encoding="utf-8"?>
+<androidx.constraintlayout.widget.ConstraintLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/rootContainer"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/lynxion_bg_dark">
+
+    <!-- Top loading progress indicator -->
+    <ProgressBar
+        android:id="@+id/pageProgress"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="0dp"
+        android:layout_height="2.5dp"
+        android:indeterminate="false"
+        android:max="100"
+        android:visibility="gone"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
+    <!-- Main GeckoView content host -->
+    <FrameLayout
+        android:id="@+id/contentHost"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        app:layout_constraintBottom_toTopOf="@+id/bottomChrome"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@+id/pageProgress">
+
+        <org.mozilla.geckoview.GeckoView
+            android:id="@+id/geckoView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+        <!-- Tab Grid Switcher Overlay (replaces horizontal tab bar) -->
+        <LinearLayout
+            android:id="@+id/tabGridOverlay"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@color/lynxion_bg_dark"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:id="@+id/tabGridHeader"
+                android:layout_width="match_parent"
+                android:layout_height="56dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="16dp"
+                android:paddingEnd="14dp">
+
+                <ImageView
+                    android:id="@+id/tabGridLogo"
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:contentDescription="Lynxion"
+                    android:src="@drawable/symbolic_dark" />
+
+                <TextView
+                    android:id="@+id/tabGridTitle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp"
+                    android:layout_weight="1"
+                    android:fontFamily="@font/outfit"
+                    android:text="Tabs"
+                    android:textColor="@color/lynxion_text_dark"
+                    android:textSize="18sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnNewPrivateTab"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="8dp"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:fontFamily="@font/outfit"
+                    android:gravity="center"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
+                    android:text="Private"
+                    android:textColor="@color/lynxion_text_dark"
+                    android:textSize="13sp" />
+
+                <TextView
+                    android:id="@+id/btnNewTabGrid"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="8dp"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:fontFamily="@font/outfit"
+                    android:gravity="center"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:text="+ New Tab"
+                    android:textColor="#FFFFFF"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/btnCloseGrid"
+                    android:layout_width="34dp"
+                    android:layout_height="34dp"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:gravity="center"
+                    android:text="Done"
+                    android:textColor="@color/lynxion_muted_dark"
+                    android:textSize="12sp" />
+            </LinearLayout>
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/tabGridRecycler"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:clipToPadding="false"
+                android:padding="10dp" />
+        </LinearLayout>
+    </FrameLayout>
+
+    <!-- Omnibox Suggestions popup (anchored cleanly above the bottom URL bar) -->
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/suggestionsList"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="10dp"
+        android:layout_marginEnd="10dp"
+        android:layout_marginBottom="6dp"
+        android:elevation="12dp"
+        android:maxHeight="260dp"
+        android:padding="6dp"
+        android:visibility="gone"
+        app:layout_constraintBottom_toTopOf="@+id/findInPageBar"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent" />
+
+    <!-- Find in Page pill bar above bottom dock -->
+    <LinearLayout
+        android:id="@+id/findInPageBar"
+        android:layout_width="0dp"
+        android:layout_height="44dp"
+        android:layout_marginStart="10dp"
+        android:layout_marginEnd="10dp"
+        android:layout_marginBottom="6dp"
+        android:elevation="10dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="12dp"
+        android:paddingEnd="8dp"
+        android:visibility="gone"
+        app:layout_constraintBottom_toTopOf="@+id/bottomChrome"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent">
+
+        <EditText
+            android:id="@+id/findInput"
+            android:layout_width="0dp"
+            android:layout_height="34dp"
+            android:layout_weight="1"
+            android:background="@null"
+            android:fontFamily="@font/outfit"
+            android:hint="Find in page..."
+            android:imeOptions="actionSearch"
+            android:inputType="text"
+            android:singleLine="true"
+            android:textColor="@color/lynxion_text_dark"
+            android:textColorHint="@color/lynxion_muted_dark"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/findPrevBtn"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:gravity="center"
+            android:text="Prev"
+            android:textColor="@color/lynxion_text_dark"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/findNextBtn"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:gravity="center"
+            android:text="Next"
+            android:textColor="@color/lynxion_text_dark"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/findCloseBtn"
+            android:layout_width="30dp"
+            android:layout_height="30dp"
+            android:gravity="center"
+            android:text="X"
+            android:textColor="@color/lynxion_muted_dark"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <!-- Bottom Thumb-First Chrome Dock: URL pill bar + nav + Shields + Tab Grid + Menu -->
+    <LinearLayout
+        android:id="@+id/bottomChrome"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:elevation="8dp"
+        android:orientation="vertical"
+        android:paddingStart="10dp"
+        android:paddingTop="8dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="10dp"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent">
+
+        <!-- Centered Pill Omnibox at the bottom -->
+        <LinearLayout
+            android:id="@+id/omniboxPill"
+            android:layout_width="match_parent"
+            android:layout_height="44dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
+            android:paddingEnd="10dp">
+
+            <TextView
+                android:id="@+id/omniboxBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:fontFamily="@font/outfit"
+                android:text="HTTPS"
+                android:textColor="#34D399"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+
+            <EditText
+                android:id="@+id/omniboxEdit"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:background="@null"
+                android:fontFamily="@font/outfit"
+                android:gravity="center"
+                android:hint="@string/omnibox_hint"
+                android:imeOptions="actionGo"
+                android:inputType="textUri"
+                android:selectAllOnFocus="true"
+                android:singleLine="true"
+                android:textColor="@color/lynxion_text_dark"
+                android:textColorHint="@color/lynxion_muted_dark"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/btnBookmarkStar"
+                android:layout_width="30dp"
+                android:layout_height="30dp"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:text="☆"
+                android:textColor="@color/lynxion_muted_dark"
+                android:textSize="16sp" />
+        </LinearLayout>
+
+        <!-- Bottom Action Row: Back, Forward, Refresh, (Home optional), Shields, Downloads (optional), Tab Grid, Menu -->
+        <LinearLayout
+            android:id="@+id/bottomActionRow"
+            android:layout_width="match_parent"
+            android:layout_height="42dp"
+            android:layout_marginTop="6dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/btnBack"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:clickable="true"
+                android:focusable="true"
+                android:fontFamily="@font/outfit"
+                android:gravity="center"
+                android:text="←"
+                android:textColor="@color/lynxion_text_dark"
+                android:textSize="18sp" />
+
+            <TextView
+                android:id="@+id/btnForward"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:clickable="true"
+                android:focusable="true"
+                android:fontFamily="@font/outfit"
+                android:gravity="center"
+                android:text="→"
+                android:textColor="@color/lynxion_text_dark"
+                android:textSize="18sp" />
+
+            <TextView
+                android:id="@+id/btnRefresh"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:clickable="true"
+                android:focusable="true"
+                android:fontFamily="@font/outfit"
+                android:gravity="center"
+                android:text="↻"
+                android:textColor="@color/lynxion_text_dark"
+                android:textSize="18sp" />
+
+            <TextView
+                android:id="@+id/btnHome"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="1"
+                android:clickable="true"
+                android:focusable="true"
+                android:fontFamily="@font/outfit"
+                android:gravity="center"
+                android:text="⌂"
+                android:textColor="@color/lynxion_text_dark"
+                android:textSize="18sp"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/btnShields"
+                android:layout_width="0dp"
+                android:layout_height="32dp"
+                android:layout_weight="1.15"
+                android:clickable="true"
+                android:focusable="true"
+                android:fontFamily="@font/outfit"
+                android:gravity="center"
+                android:text="Shield 0"
+                android:textColor="#34D399"
+                android:textSize="11.5sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnMediaDl"
+                android:layout_width="0dp"
+                android:layout_height="32dp"
+                android:layout_weight="0.9"
+                android:clickable="true"
+                android:focusable="true"
+                android:fontFamily="@font/outfit"
+                android:gravity="center"
+                android:text="Vid"
+                android:textColor="@color/lynxion_text_dark"
+                android:textSize="12sp"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/btnTabGrid"
+                android:layout_width="0dp"
+                android:layout_height="32dp"
+                android:layout_marginStart="4dp"
+                android:layout_marginEnd="4dp"
+                android:layout_weight="0.9"
+                android:clickable="true"
+                android:focusable="true"
+                android:fontFamily="@font/outfit"
+                android:gravity="center"
+                android:text="1"
+                android:textColor="@color/lynxion_text_dark"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/btnMenu"
+                android:layout_width="0dp"
+                android:layout_height="36dp"
+                android:layout_weight="0.9"
+                android:clickable="true"
+                android:focusable="true"
+                android:fontFamily="@font/outfit"
+                android:gravity="center"
+                android:text="⋮"
+                android:textColor="@color/lynxion_text_dark"
+                android:textSize="20sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+</androidx.constraintlayout.widget.ConstraintLayout>

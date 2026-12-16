@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Lynxion" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:fontFamily">@font/outfit</item>
+        <item name="fontFamily">@font/outfit</item>
+        <item name="android:statusBarColor">@color/lynxion_bg_dark</item>
+        <item name="android:navigationBarColor">@color/lynxion_bg_dark</item>
+        <item name="colorPrimary">@color/lynxion_accent_blue</item>
+    </style>
+</resources>

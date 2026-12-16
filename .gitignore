@@ -3,6 +3,10 @@ build/
 build-*/
 dist/
 out/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
 
 # IDE and local user caches
 .vs/

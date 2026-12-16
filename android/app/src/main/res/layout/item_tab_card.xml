@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/tabCardRoot"
+    android:layout_width="match_parent"
+    android:layout_height="220dp"
+    android:layout_margin="6dp"
+    android:orientation="vertical"
+    android:padding="8dp">
+
+    <!-- Card Top Header: favicon badge, title, close pill -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="32dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="4dp"
+        android:paddingEnd="2dp">
+
+        <ImageView
+            android:id="@+id/tabCardIcon"
+            android:layout_width="16dp"
+            android:layout_height="16dp"
+            android:contentDescription="Tab Icon"
+            android:src="@drawable/symbolic_dark" />
+
+        <TextView
+            android:id="@+id/tabCardPrivateTag"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="5dp"
+            android:fontFamily="@font/outfit"
+            android:text="PRIVATE"
+            android:textColor="#A855F7"
+            android:textSize="9sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/tabCardTitle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:fontFamily="@font/outfit"
+            android:singleLine="true"
+            android:text="New Tab"
+            android:textColor="@color/lynxion_text_dark"
+            android:textSize="12.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tabCardClose"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:clickable="true"
+            android:focusable="true"
+            android:gravity="center"
+            android:text="×"
+            android:textColor="@color/lynxion_muted_dark"
+            android:textSize="16sp" />
+    </LinearLayout>
+
+    <!-- Card Preview Thumbnail -->
+    <FrameLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="6dp"
+        android:layout_weight="1">
+
+        <ImageView
+            android:id="@+id/tabCardPreview"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:scaleType="centerCrop" />
+
+        <TextView
+            android:id="@+id/tabCardHost"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|start"
+            android:layout_margin="6dp"
+            android:fontFamily="@font/outfit"
+            android:paddingStart="7dp"
+            android:paddingTop="2dp"
+            android:paddingEnd="7dp"
+            android:paddingBottom="2dp"
+            android:text="lynxion://newtab"
+            android:textColor="#E4E4E7"
+            android:textSize="10sp" />
+    </FrameLayout>
+</LinearLayout>
