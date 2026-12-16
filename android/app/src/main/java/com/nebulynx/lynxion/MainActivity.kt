@@ -20,6 +20,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.*
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityOptionsCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -583,7 +584,12 @@ class MainActivity : AppCompatActivity() {
     private fun openNativeSettings(route: String) {
         val intent = Intent(this, SettingsActivity::class.java)
         intent.putExtra(SettingsActivity.EXTRA_ROUTE, route)
-        startActivity(intent)
+        val opts = ActivityOptionsCompat.makeCustomAnimation(
+            this,
+            R.anim.page_enter_up,
+            R.anim.page_bg_pause
+        )
+        startActivity(intent, opts.toBundle())
     }
 
     private fun refreshSuggestions(query: String) {
@@ -808,6 +814,11 @@ class MainActivity : AppCompatActivity() {
         if (low.startsWith("lynxion://")) {
             tab.title = storage.formatOmniboxLabel(targetUrl).ifBlank { "New Tab" }
             val html = LynxionPages.buildPageHtml(this, targetUrl, storage, isLightTheme())
+            if (tab.id == activeTabId) {
+                geckoView.animate().cancel()
+                geckoView.alpha = 0f
+                geckoView.animate().alpha(1f).setDuration(220L).start()
+            }
             tab.session.load(GeckoSession.Loader().data(html.toByteArray(Charsets.UTF_8), "text/html"))
         } else {
             tab.session.load(GeckoSession.Loader().uri(targetUrl))
@@ -818,7 +829,10 @@ class MainActivity : AppCompatActivity() {
     private fun switchToTab(id: Long) {
         val tab = tabs.firstOrNull { it.id == id } ?: return
         activeTabId = id
+        geckoView.animate().cancel()
+        geckoView.alpha = 0.72f
         geckoView.setSession(tab.session)
+        geckoView.animate().alpha(1f).setDuration(180L).start()
         setDockCompact(false)
         updateToolbarState()
     }

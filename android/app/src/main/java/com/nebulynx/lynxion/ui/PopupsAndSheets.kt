@@ -190,6 +190,7 @@ object PopupsAndSheets {
         d.setContentView(card)
         d.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setWindowAnimations(R.style.LynxionSheetAnim)
             setGravity(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
             attributes = attributes.apply {
                 width = (context.resources.displayMetrics.widthPixels * 0.92).toInt()
@@ -307,6 +308,7 @@ object PopupsAndSheets {
         d.setContentView(card)
         d.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setWindowAnimations(R.style.LynxionSheetAnim)
             setGravity(Gravity.BOTTOM or Gravity.END)
             attributes = attributes.apply {
                 width = (296 * density).toInt()
@@ -456,6 +458,7 @@ object PopupsAndSheets {
         d.setContentView(root)
         d.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setWindowAnimations(R.style.LynxionSheetAnim)
             setGravity(Gravity.CENTER)
             attributes = attributes.apply {
                 width = (context.resources.displayMetrics.widthPixels * 0.92).toInt()
@@ -594,6 +597,7 @@ object PopupsAndSheets {
         d.setContentView(card)
         d.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setWindowAnimations(R.style.LynxionSheetAnim)
             setGravity(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
             attributes = attributes.apply {
                 width = (context.resources.displayMetrics.widthPixels * 0.92).toInt()
@@ -679,6 +683,7 @@ object PopupsAndSheets {
         d.setContentView(card)
         d.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setWindowAnimations(R.style.LynxionSheetAnim)
             setGravity(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
             attributes = attributes.apply {
                 width = (context.resources.displayMetrics.widthPixels * 0.92).toInt()

@@ -11,14 +11,17 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import android.widget.*
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityOptionsCompat
 import androidx.core.content.res.ResourcesCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -53,6 +56,7 @@ class SettingsActivity : AppCompatActivity() {
 
     private var currentRoute: String = "root"
     private var searchQuery: String = ""
+    private var pendingTransitionDir: Int = 0
     private val routeStack = ArrayDeque<String>()
     private val ioExecutor = Executors.newSingleThreadExecutor()
 
@@ -69,6 +73,13 @@ class SettingsActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            overrideActivityTransition(
+                OVERRIDE_TRANSITION_CLOSE,
+                R.anim.page_bg_resume,
+                R.anim.page_exit_down
+            )
+        }
         setContentView(R.layout.activity_settings)
 
         storage = LynxionStorage(applicationContext)
@@ -161,6 +172,7 @@ class SettingsActivity : AppCompatActivity() {
     private fun pushRoute(route: String) {
         routeStack.addLast(currentRoute)
         currentRoute = route
+        pendingTransitionDir = 1
         searchQuery = ""
         etSettingsSearch.setText("")
         settingsScroll.scrollTo(0, 0)
@@ -170,10 +182,19 @@ class SettingsActivity : AppCompatActivity() {
     private fun navigateBack() {
         if (routeStack.isNotEmpty()) {
             currentRoute = routeStack.removeLast()
+            pendingTransitionDir = -1
             settingsScroll.scrollTo(0, 0)
             render()
         } else {
             finish()
+        }
+    }
+
+    override fun finish() {
+        super.finish()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(R.anim.page_bg_resume, R.anim.page_exit_down)
         }
     }
 
@@ -182,7 +203,12 @@ class SettingsActivity : AppCompatActivity() {
             action = Intent.ACTION_VIEW
             data = Uri.parse(url)
         }
-        startActivity(i)
+        val opts = ActivityOptionsCompat.makeCustomAnimation(
+            this,
+            R.anim.page_bg_resume,
+            R.anim.page_exit_down
+        )
+        startActivity(i, opts.toBundle())
         finish()
     }
 
@@ -249,6 +275,24 @@ class SettingsActivity : AppCompatActivity() {
             "system" -> renderSystem(pal, cardBg, sepCol)
             "reset" -> renderReset(pal, cardBg, sepCol)
             "about" -> renderAbout(pal, cardBg, sepCol)
+        }
+
+        val dir = pendingTransitionDir
+        pendingTransitionDir = 0
+        if (dir != 0) {
+            val offsetPx = 42f * d * dir
+            settingsListHost.animate().cancel()
+            settingsListHost.alpha = 0f
+            settingsListHost.translationX = offsetPx
+            settingsListHost.animate()
+                .alpha(1f)
+                .translationX(0f)
+                .setDuration(230L)
+                .setInterpolator(DecelerateInterpolator(2.0f))
+                .start()
+            tvNavTitle.animate().cancel()
+            tvNavTitle.alpha = 0f
+            tvNavTitle.animate().alpha(1f).setDuration(180L).start()
         }
     }
 

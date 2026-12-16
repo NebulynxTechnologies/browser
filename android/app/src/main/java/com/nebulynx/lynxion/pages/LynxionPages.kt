@@ -75,7 +75,11 @@ ${if (fontB64.isNotEmpty()) "@font-face { font-family: 'Outfit'; src: url('data:
 }
 * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Outfit', system-ui, sans-serif; -webkit-tap-highlight-color: transparent; }
 body { background: var(--bg); color: var(--text); min-height: 100vh; padding: 18px 14px 48px; }
-.wrap { max-width: 720px; margin: 0 auto; }
+@keyframes lynxionPageEnter {
+  from { opacity: 0; transform: translateY(14px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.wrap { max-width: 720px; margin: 0 auto; animation: lynxionPageEnter 0.24s cubic-bezier(0.16, 1, 0.3, 1); }
 .topbar { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
 .topbar img { width: 24px; height: 24px; }
 .topbar h1 { font-size: 21px; font-weight: 700; flex: 1; }
