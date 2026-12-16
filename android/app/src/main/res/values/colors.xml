@@ -7,4 +7,5 @@
     <color name="lynxion_text_dark">#F4F4F6</color>
     <color name="lynxion_muted_dark">#9A9AA4</color>
     <color name="lynxion_accent_blue">#3B82F6</color>
+    <color name="ic_launcher_bg">#400000</color>
 </resources>
