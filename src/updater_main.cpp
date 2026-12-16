@@ -4,6 +4,8 @@
 #include <dwrite.h>
 #include <objbase.h>
 #include <shellapi.h>
+#include <shlobj.h>
+#include <tlhelp32.h>
 #include <wincodec.h>
 #include <winhttp.h>
 #include <windows.h>
@@ -42,6 +44,171 @@ std::wstring utf8ToWide(const std::string& s) {
     std::wstring out(static_cast<size_t>(n), L'\0');
     MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), out.data(), n);
     return out;
+}
+
+std::wstring toLowerW(std::wstring s) {
+    for (wchar_t& c : s) c = static_cast<wchar_t>(towlower(c));
+    return s;
+}
+
+bool isProcessElevated() {
+    HANDLE tok = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok)) return false;
+    TOKEN_ELEVATION elev{};
+    DWORD sz = sizeof(elev);
+    bool ok = GetTokenInformation(tok, TokenElevation, &elev, sizeof(elev), &sz) && elev.TokenIsElevated != 0;
+    CloseHandle(tok);
+    return ok;
+}
+
+fs::path resolveInstallDir(const std::wstring& overrideDir) {
+    if (!overrideDir.empty()) return fs::path(overrideDir);
+
+    wchar_t selfPath[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, selfPath, MAX_PATH);
+    fs::path selfDir = fs::path(selfPath).parent_path();
+    std::error_code ec;
+    if (fs::exists(selfDir / L"lynxion.exe", ec)) {
+        return selfDir;
+    }
+
+    HKEY hKey = nullptr;
+    if (RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Lynxion",
+            0, KEY_READ | KEY_WOW64_64KEY, &hKey) == ERROR_SUCCESS) {
+        wchar_t buf[MAX_PATH]{};
+        DWORD bytes = sizeof(buf);
+        DWORD type = 0;
+        if (RegQueryValueExW(hKey, L"InstallLocation", nullptr, &type, reinterpret_cast<BYTE*>(buf), &bytes) == ERROR_SUCCESS &&
+            type == REG_SZ && buf[0] != L'\0') {
+            RegCloseKey(hKey);
+            return fs::path(buf);
+        }
+        RegCloseKey(hKey);
+    }
+
+    PWSTR progFiles = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_ProgramFiles, 0, nullptr, &progFiles)) && progFiles) {
+        fs::path pf = fs::path(progFiles) / L"Nebulynx" / L"Browser";
+        CoTaskMemFree(progFiles);
+        return pf;
+    }
+    return fs::path(L"C:\\Program Files\\Nebulynx\\Browser");
+}
+
+bool relaunchElevatedForUpdate(const fs::path& installDir, const fs::path& localZipPath) {
+    wchar_t selfPath[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, selfPath, MAX_PATH);
+
+    std::wstring params = L"--apply --install-dir=\"" + installDir.wstring() + L"\"";
+    if (!localZipPath.empty()) {
+        params += L" --apply-zip=\"" + localZipPath.wstring() + L"\"";
+    }
+
+    SHELLEXECUTEINFOW sei{};
+    sei.cbSize = sizeof(sei);
+    sei.fMask = SEE_MASK_NOASYNC;
+    sei.lpVerb = L"runas";
+    sei.lpFile = selfPath;
+    sei.lpParameters = params.c_str();
+    sei.lpDirectory = installDir.c_str();
+    sei.nShow = SW_SHOWNORMAL;
+    return ShellExecuteExW(&sei) != FALSE;
+}
+
+void stopRunningBrowserInDir(const fs::path& installDir) {
+    std::wstring prefix = toLowerW(installDir.lexically_normal().wstring());
+    if (!prefix.empty() && prefix.back() != L'\\' && prefix.back() != L'/') {
+        prefix.push_back(L'\\');
+    }
+
+    DWORD selfPid = GetCurrentProcessId();
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return;
+
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            if (pe.th32ProcessID == 0 || pe.th32ProcessID == selfPid) continue;
+            std::wstring exeName = toLowerW(pe.szExeFile);
+            if (exeName != L"lynxion.exe" &&
+                exeName != L"webkitwebprocess.exe" &&
+                exeName != L"webkitnetworkprocess.exe" &&
+                exeName != L"webkitgpuprocess.exe") {
+                continue;
+            }
+            HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pe.th32ProcessID);
+            if (!hp) continue;
+            wchar_t fullPath[MAX_PATH]{};
+            DWORD cch = MAX_PATH;
+            if (QueryFullProcessImageNameW(hp, 0, fullPath, &cch)) {
+                std::wstring norm = toLowerW(fs::path(fullPath).lexically_normal().wstring());
+                if (norm.rfind(prefix, 0) == 0) {
+                    TerminateProcess(hp, 0);
+                    WaitForSingleObject(hp, 2500);
+                }
+            }
+            CloseHandle(hp);
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+}
+
+bool runHiddenProcess(const std::wstring& cmdLine) {
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION pi{};
+    std::vector<wchar_t> buf(cmdLine.begin(), cmdLine.end());
+    buf.push_back(L'\0');
+    if (!CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        return false;
+    }
+    WaitForSingleObject(pi.hProcess, 120000);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    return code == 0;
+}
+
+bool extractZipArchive(const fs::path& zipPath, const fs::path& destDir) {
+    std::error_code ec;
+    fs::create_directories(destDir, ec);
+
+    // Windows 10/11 built-in bsdtar supports .zip natively & rapidly
+    std::wstring tarCmd = L"tar.exe -xf \"" + zipPath.wstring() + L"\" -C \"" + destDir.wstring() + L"\"";
+    if (runHiddenProcess(tarCmd)) {
+        return true;
+    }
+
+    // Fallback to PowerShell Expand-Archive
+    std::wstring psCmd =
+        L"powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "
+        L"\"Expand-Archive -LiteralPath '" + zipPath.wstring() + L"' -DestinationPath '" + destDir.wstring() + L"' -Force\"";
+    return runHiddenProcess(psCmd);
+}
+
+void updateInstalledVersionRegistry(const std::string& latestVersion) {
+    if (latestVersion.empty()) return;
+    std::string clean = latestVersion;
+    if (!clean.empty() && (clean[0] == 'v' || clean[0] == 'V')) clean.erase(clean.begin());
+    std::wstring wver = utf8ToWide(clean);
+
+    HKEY hKey = nullptr;
+    if (RegOpenKeyExW(
+            HKEY_LOCAL_MACHINE,
+            L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Lynxion",
+            0, KEY_SET_VALUE | KEY_WOW64_64KEY, &hKey) == ERROR_SUCCESS) {
+        RegSetValueExW(
+            hKey, L"DisplayVersion", 0, REG_SZ,
+            reinterpret_cast<const BYTE*>(wver.c_str()),
+            static_cast<DWORD>((wver.size() + 1) * sizeof(wchar_t)));
+        RegCloseKey(hKey);
+    }
 }
 
 std::array<int, 3> parseSemver(const std::string& raw) {
@@ -91,7 +258,7 @@ bool winHttpGetBytes(
         L"Lynxion-Updater/0.1.0",
         WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!hSes) return false;
-    WinHttpSetTimeouts(hSes, 5000, 6000, 6000, 20000);
+    WinHttpSetTimeouts(hSes, 5000, 6000, 6000, 30000);
 
     HINTERNET hCon = WinHttpConnect(hSes, host, uc.nPort, 0);
     if (!hCon) { WinHttpCloseHandle(hSes); return false; }
@@ -121,7 +288,7 @@ bool winHttpGetBytes(
         if (outStatus >= 200 && outStatus < 300) {
             DWORD avail = 0;
             while (WinHttpQueryDataAvailable(hReq, &avail) && avail > 0) {
-                if (outBytes.size() + avail > 250 * 1024 * 1024) break;
+                if (outBytes.size() + avail > 350 * 1024 * 1024) break;
                 size_t oldSz = outBytes.size();
                 outBytes.resize(oldSz + avail);
                 DWORD read = 0;
@@ -145,7 +312,9 @@ struct ReleaseInfo {
     bool checkedOk = false;
     bool updateAvailable = false;
     std::string latestVersion;
+    std::string assetName;
     std::string assetUrl;
+    bool isZip = false;
     std::string htmlUrl = "https://github.com/NebulynxTechnologies/browser/releases";
     std::string errorMsg;
 };
@@ -169,19 +338,50 @@ ReleaseInfo fetchLatestGitHubRelease() {
     info.checkedOk = true;
     if (const auto* t = doc.get("tag_name")) info.latestVersion = t->asString();
     if (const auto* u = doc.get("html_url")) info.htmlUrl = u->asString(info.htmlUrl);
+
+    // Prefer update-x.y.z.zip, then any .zip, then fallback installer .exe
+    std::string bestNamedZipUrl, bestNamedZipName;
+    std::string anyZipUrl, anyZipName;
+    std::string exeUrl, exeName;
+
     if (const auto* assets = doc.get("assets"); assets && assets->isArray()) {
         for (const auto& a : assets->asArray()) {
             if (!a.isObject()) continue;
             std::string name = a.get("name") ? a.get("name")->asString() : "";
             std::string dl = a.get("browser_download_url") ? a.get("browser_download_url")->asString() : "";
+            if (dl.empty()) continue;
             std::string low = name;
             for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            if (!dl.empty() && (low.find("lynxion_installer") != std::string::npos || low.ends_with(".exe"))) {
-                info.assetUrl = dl;
-                break;
+
+            if (low.ends_with(".zip")) {
+                if (low.rfind("update-", 0) == 0 && bestNamedZipUrl.empty()) {
+                    bestNamedZipUrl = dl;
+                    bestNamedZipName = name;
+                } else if (anyZipUrl.empty()) {
+                    anyZipUrl = dl;
+                    anyZipName = name;
+                }
+            } else if ((low.find("lynxion_installer") != std::string::npos || low.ends_with(".exe")) && exeUrl.empty()) {
+                exeUrl = dl;
+                exeName = name;
             }
         }
     }
+
+    if (!bestNamedZipUrl.empty()) {
+        info.assetUrl = bestNamedZipUrl;
+        info.assetName = bestNamedZipName;
+        info.isZip = true;
+    } else if (!anyZipUrl.empty()) {
+        info.assetUrl = anyZipUrl;
+        info.assetName = anyZipName;
+        info.isZip = true;
+    } else if (!exeUrl.empty()) {
+        info.assetUrl = exeUrl;
+        info.assetName = exeName;
+        info.isZip = false;
+    }
+
     if (!info.latestVersion.empty() && isNewerVersion(info.latestVersion, kCurrentVersion)) {
         info.updateAvailable = true;
     }
@@ -204,7 +404,7 @@ class UpdaterWindow {
 public:
     explicit UpdaterWindow(HINSTANCE hInst) : m_hInst(hInst) {}
     ~UpdaterWindow() { cleanup(); }
-    int run(int nCmdShow, bool autoDownload);
+    int run(int nCmdShow, bool autoDownload, bool applyMode, bool noLaunch, fs::path installDir, fs::path localZipPath);
 
 private:
     static LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -212,8 +412,9 @@ private:
     void initResources();
     void cleanup();
     void render();
-    void startWorker(bool autoDownload);
+    void startWorker();
     void startDownloadAndApply();
+    bool applyZipToInstallDir(const fs::path& zipPath, const std::string& verTag);
 
     HINSTANCE m_hInst = nullptr;
     HWND m_hwnd = nullptr;
@@ -241,6 +442,10 @@ private:
     bool m_busy = true;
     bool m_canAction = false;
     bool m_autoDownload = false;
+    bool m_applyMode = false;
+    bool m_noLaunch = false;
+    fs::path m_installDir;
+    fs::path m_localZipPath;
     std::wstring m_statusText = L"Checking for Lynxion updates...";
     std::wstring m_actionLabel = L"Update";
     ReleaseInfo m_release;
@@ -372,7 +577,7 @@ void UpdaterWindow::render() {
         if (m_statusFmt) {
             br->SetColor(D2D1::ColorF(0.95f, 0.95f, 0.97f, 1.0f));
             m_rt->DrawTextW(m_statusText.c_str(), static_cast<UINT32>(m_statusText.size()), m_statusFmt,
-                D2D1::RectF(card.left + 36.0f, card.top + 26.0f, card.right - 34.0f, card.top + 66.0f), br);
+                D2D1::RectF(card.left + 310.0f, card.top + 24.0f, card.right - 34.0f, card.top + 86.0f), br);
         }
 
         if (m_busy) {
@@ -410,12 +615,136 @@ void UpdaterWindow::render() {
     ReleaseDC(nullptr, sdc);
 }
 
-void UpdaterWindow::startWorker(bool autoDownload) {
-    m_autoDownload = autoDownload;
+bool UpdaterWindow::applyZipToInstallDir(const fs::path& zipPath, const std::string& verTag) {
+    std::error_code ec;
+    if (!fs::exists(zipPath, ec)) return false;
+
+    m_pct = 68;
+    m_statusText = L"Extracting update package...";
+    PostMessageW(m_hwnd, WM_APP_UPD_STATE, 0, 0);
+
+    fs::path stageDir = fs::temp_directory_path(ec) / L"LynxionUpdate" / (L"stage_" + std::to_wstring(GetCurrentProcessId()));
+    fs::remove_all(stageDir, ec);
+    fs::create_directories(stageDir, ec);
+
+    if (!extractZipArchive(zipPath, stageDir)) {
+        fs::remove_all(stageDir, ec);
+        return false;
+    }
+
+    // Unwrap single nested folder if update-x.y.z.zip contains a top-level wrapper directory
+    fs::path payloadRoot = stageDir;
+    if (!fs::exists(stageDir / L"lynxion.exe", ec)) {
+        int dirCount = 0;
+        int fileCount = 0;
+        fs::path onlySubdir;
+        for (const auto& entry : fs::directory_iterator(stageDir, ec)) {
+            if (entry.is_directory(ec)) {
+                onlySubdir = entry.path();
+                dirCount++;
+            } else {
+                fileCount++;
+            }
+        }
+        if (dirCount == 1 && fileCount == 0 && !onlySubdir.empty()) {
+            payloadRoot = onlySubdir;
+        }
+    }
+
+    m_pct = 78;
+    m_statusText = L"Installing to target folder...";
+    PostMessageW(m_hwnd, WM_APP_UPD_STATE, 0, 0);
+
+    stopRunningBrowserInDir(m_installDir);
+    fs::create_directories(m_installDir, ec);
+
+    wchar_t selfPathBuf[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, selfPathBuf, MAX_PATH);
+    std::wstring selfLower = toLowerW(fs::path(selfPathBuf).lexically_normal().wstring());
+
+    std::vector<fs::path> files;
+    for (const auto& entry : fs::recursive_directory_iterator(payloadRoot, ec)) {
+        if (entry.is_regular_file(ec)) {
+            files.push_back(fs::relative(entry.path(), payloadRoot, ec));
+        }
+    }
+    if (files.empty()) {
+        fs::remove_all(stageDir, ec);
+        return false;
+    }
+
+    bool anyCopyFailed = false;
+    size_t total = files.size();
+    for (size_t i = 0; i < total; ++i) {
+        fs::path src = payloadRoot / files[i];
+        fs::path dst = (m_installDir / files[i]).lexically_normal();
+        fs::create_directories(dst.parent_path(), ec);
+
+        // If updating the running lynxion-updater.exe itself, move current image aside first
+        if (toLowerW(dst.wstring()) == selfLower) {
+            fs::path oldSelf = fs::path(dst.wstring() + L".old");
+            MoveFileExW(dst.c_str(), oldSelf.c_str(), MOVEFILE_REPLACE_EXISTING);
+            MoveFileExW(oldSelf.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
+        }
+
+        if (!CopyFileW(src.c_str(), dst.c_str(), FALSE)) {
+            anyCopyFailed = true;
+        }
+
+        int p = 78 + static_cast<int>(((i + 1) * 18ULL) / total);
+        if (p > m_pct.load()) {
+            m_pct = std::min(96, p);
+        }
+    }
+
+    fs::remove_all(stageDir, ec);
+    updateInstalledVersionRegistry(verTag);
+    return !anyCopyFailed;
+}
+
+void UpdaterWindow::startWorker() {
     m_busy = true;
-    m_pct = 20;
+    m_pct = 15;
     SetTimer(m_hwnd, kAnimTimer, 16, nullptr);
     m_worker = std::thread([this]() {
+        // Direct elevated update execution (--apply or --apply-zip)
+        if (m_applyMode) {
+            if (!m_localZipPath.empty()) {
+                if (!isProcessElevated()) {
+                    if (relaunchElevatedForUpdate(m_installDir, m_localZipPath)) {
+                        PostMessageW(m_hwnd, WM_APP_UPD_DONE, 0, 0);
+                        return;
+                    }
+                    m_busy = false;
+                    m_canAction = true;
+                    m_actionLabel = L"Retry Update";
+                    m_statusText = L"Administrator permission is required to update.";
+                    PostMessageW(m_hwnd, WM_APP_UPD_STATE, 0, 0);
+                    return;
+                }
+                if (applyZipToInstallDir(m_localZipPath, "")) {
+                    m_pct = 100;
+                    m_statusText = L"Updated Lynxion!";
+                    PostMessageW(m_hwnd, WM_APP_UPD_STATE, 0, 0);
+                    Sleep(350);
+                    if (!m_noLaunch) {
+                        fs::path appExe = m_installDir / L"lynxion.exe";
+                        if (fs::exists(appExe)) {
+                            ShellExecuteW(nullptr, L"open", appExe.c_str(), nullptr, m_installDir.c_str(), SW_SHOWNORMAL);
+                        }
+                    }
+                    PostMessageW(m_hwnd, WM_APP_UPD_DONE, 0, 0);
+                } else {
+                    m_busy = false;
+                    m_canAction = true;
+                    m_actionLabel = L"Retry Update";
+                    m_statusText = L"Failed to extract update zip to install folder.";
+                    PostMessageW(m_hwnd, WM_APP_UPD_STATE, 0, 0);
+                }
+                return;
+            }
+        }
+
         m_release = fetchLatestGitHubRelease();
         if (!m_release.checkedOk) {
             m_busy = false;
@@ -432,7 +761,7 @@ void UpdaterWindow::startWorker(bool autoDownload) {
             PostMessageW(m_hwnd, WM_APP_UPD_STATE, 0, 0);
             return;
         }
-        if (m_autoDownload && !m_release.assetUrl.empty()) {
+        if ((m_autoDownload || m_applyMode) && !m_release.assetUrl.empty()) {
             startDownloadAndApply();
         } else {
             m_busy = false;
@@ -445,38 +774,101 @@ void UpdaterWindow::startWorker(bool autoDownload) {
 }
 
 void UpdaterWindow::startDownloadAndApply() {
-    m_busy = true;
-    m_pct = 30;
-    m_statusText = L"Downloading " + utf8ToWide(m_release.latestVersion) + L"...";
-    PostMessageW(m_hwnd, WM_APP_UPD_STATE, 0, 0);
-
-    std::vector<uint8_t> exeBytes;
-    DWORD st = 0;
-    bool ok = winHttpGetBytes(utf8ToWide(m_release.assetUrl), exeBytes, st, [this](uint64_t rcv, uint64_t tot) {
-        if (tot > 0) {
-            int p = 30 + static_cast<int>((rcv * 65ULL) / tot);
-            m_pct = std::clamp(p, 30, 95);
+    // Obtain elevated permissions when getting an update so extraction to Program Files succeeds
+    if (!isProcessElevated()) {
+        m_busy = true;
+        m_pct = 24;
+        m_statusText = L"Requesting administrator permission...";
+        PostMessageW(m_hwnd, WM_APP_UPD_STATE, 0, 0);
+        if (relaunchElevatedForUpdate(m_installDir, m_localZipPath)) {
+            PostMessageW(m_hwnd, WM_APP_UPD_DONE, 0, 0);
+            return;
         }
-    });
-    if (!ok || exeBytes.empty()) {
         m_busy = false;
         m_canAction = true;
-        m_actionLabel = L"Open GitHub";
-        m_statusText = L"Failed to download update installer.";
+        m_actionLabel = L"Install Update";
+        m_statusText = L"Administrator permission required to install update.";
         PostMessageW(m_hwnd, WM_APP_UPD_STATE, 0, 0);
         return;
     }
 
-    fs::path tempInst = fs::temp_directory_path() / L"lynxion_update_installer.exe";
+    m_busy = true;
+    m_pct = 28;
+    m_statusText = L"Downloading " + utf8ToWide(m_release.latestVersion) + L"...";
+    PostMessageW(m_hwnd, WM_APP_UPD_STATE, 0, 0);
+
+    std::vector<uint8_t> pkgBytes;
+    DWORD st = 0;
+    bool ok = winHttpGetBytes(utf8ToWide(m_release.assetUrl), pkgBytes, st, [this](uint64_t rcv, uint64_t tot) {
+        if (tot > 0) {
+            int p = 28 + static_cast<int>((rcv * 38ULL) / tot);
+            m_pct = std::clamp(p, 28, 66);
+        }
+    });
+    if (!ok || pkgBytes.empty()) {
+        m_busy = false;
+        m_canAction = true;
+        m_actionLabel = L"Open GitHub";
+        m_statusText = L"Failed to download update package.";
+        PostMessageW(m_hwnd, WM_APP_UPD_STATE, 0, 0);
+        return;
+    }
+
+    std::error_code ec;
+    fs::path updWorkDir = fs::temp_directory_path(ec) / L"LynxionUpdate";
+    fs::create_directories(updWorkDir, ec);
+
+    if (m_release.isZip) {
+        std::string verClean = m_release.latestVersion;
+        if (!verClean.empty() && (verClean[0] == 'v' || verClean[0] == 'V')) verClean.erase(verClean.begin());
+        std::wstring zipName = !m_release.assetName.empty()
+            ? utf8ToWide(m_release.assetName)
+            : (L"update-" + (verClean.empty() ? L"latest" : utf8ToWide(verClean)) + L".zip");
+        fs::path tempZip = updWorkDir / zipName;
+        {
+            std::ofstream ofs(tempZip, std::ios::binary | std::ios::trunc);
+            ofs.write(reinterpret_cast<const char*>(pkgBytes.data()), static_cast<std::streamsize>(pkgBytes.size()));
+        }
+        pkgBytes.clear();
+        pkgBytes.shrink_to_fit();
+
+        bool extracted = applyZipToInstallDir(tempZip, m_release.latestVersion);
+        fs::remove(tempZip, ec);
+        if (!extracted) {
+            m_busy = false;
+            m_canAction = true;
+            m_actionLabel = L"Retry Update";
+            m_statusText = L"Failed extracting update zip to install folder.";
+            PostMessageW(m_hwnd, WM_APP_UPD_STATE, 0, 0);
+            return;
+        }
+
+        m_pct = 100;
+        m_statusText = L"Updated to " + utf8ToWide(m_release.latestVersion);
+        PostMessageW(m_hwnd, WM_APP_UPD_STATE, 0, 0);
+        Sleep(350);
+        if (!m_noLaunch) {
+            fs::path appExe = m_installDir / L"lynxion.exe";
+            if (fs::exists(appExe, ec)) {
+                ShellExecuteW(nullptr, L"open", appExe.c_str(), nullptr, m_installDir.c_str(), SW_SHOWNORMAL);
+            }
+        }
+        PostMessageW(m_hwnd, WM_APP_UPD_DONE, 0, 0);
+        return;
+    }
+
+    // Fallback for .exe release asset
+    fs::path tempInst = updWorkDir / L"lynxion_update_installer.exe";
     {
         std::ofstream ofs(tempInst, std::ios::binary | std::ios::trunc);
-        ofs.write(reinterpret_cast<const char*>(exeBytes.data()), static_cast<std::streamsize>(exeBytes.size()));
+        ofs.write(reinterpret_cast<const char*>(pkgBytes.data()), static_cast<std::streamsize>(pkgBytes.size()));
     }
     m_pct = 100;
     m_statusText = L"Launching installer...";
     PostMessageW(m_hwnd, WM_APP_UPD_STATE, 0, 0);
     Sleep(250);
-    ShellExecuteW(nullptr, L"open", tempInst.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    std::wstring instArgs = L"--target-dir=\"" + m_installDir.wstring() + L"\"";
+    ShellExecuteW(nullptr, L"runas", tempInst.c_str(), instArgs.c_str(), nullptr, SW_SHOWNORMAL);
     PostMessageW(m_hwnd, WM_APP_UPD_DONE, 0, 0);
 }
 
@@ -522,7 +914,7 @@ LRESULT UpdaterWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             return 0;
         }
         if (!m_busy && m_canAction && inR(m_primaryBtnRect, x, y)) {
-            if (!m_release.assetUrl.empty() && m_release.updateAvailable) {
+            if ((!m_localZipPath.empty()) || (!m_release.assetUrl.empty() && m_release.updateAvailable)) {
                 if (m_worker.joinable()) m_worker.join();
                 m_worker = std::thread([this]() { startDownloadAndApply(); });
             } else {
@@ -557,7 +949,13 @@ LRESULT UpdaterWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
     return DefWindowProcW(m_hwnd, msg, wParam, lParam);
 }
 
-int UpdaterWindow::run(int nCmdShow, bool autoDownload) {
+int UpdaterWindow::run(int nCmdShow, bool autoDownload, bool applyMode, bool noLaunch, fs::path installDir, fs::path localZipPath) {
+    m_autoDownload = autoDownload;
+    m_applyMode = applyMode;
+    m_noLaunch = noLaunch;
+    m_installDir = std::move(installDir);
+    m_localZipPath = std::move(localZipPath);
+
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
     wc.lpfnWndProc = wndProc;
@@ -582,7 +980,7 @@ int UpdaterWindow::run(int nCmdShow, bool autoDownload) {
     if (!m_hwnd) return 1;
     render();
     ShowWindow(m_hwnd, nCmdShow);
-    startWorker(autoDownload);
+    startWorker();
 
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
@@ -600,24 +998,49 @@ int WINAPI wWinMain(_In_ HINSTANCE hInst, _In_opt_ HINSTANCE, _In_ LPWSTR, _In_ 
 
     bool cliCheckOnly = false;
     bool autoInstall = false;
+    bool applyMode = false;
+    bool noLaunch = false;
+    std::wstring overrideInstallDir;
+    std::wstring localZipPath;
     int argc = 0;
     if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc)) {
         for (int i = 1; i < argc; ++i) {
             std::wstring a = argv[i];
-            if (a == L"--check") cliCheckOnly = true;
-            else if (a == L"--install" || a == L"--auto") autoInstall = true;
+            if (a == L"--check") {
+                cliCheckOnly = true;
+            } else if (a == L"--install" || a == L"--auto") {
+                autoInstall = true;
+            } else if (a == L"--apply") {
+                applyMode = true;
+                autoInstall = true;
+            } else if (a == L"--no-launch") {
+                noLaunch = true;
+            } else if (a.rfind(L"--install-dir=", 0) == 0) {
+                overrideInstallDir = a.substr(14);
+            } else if (a.rfind(L"--apply-zip=", 0) == 0) {
+                localZipPath = a.substr(12);
+                applyMode = true;
+                autoInstall = true;
+            }
         }
         LocalFree(argv);
     }
+
+    fs::path installDir = resolveInstallDir(overrideInstallDir);
 
     int rc = 0;
     if (cliCheckOnly) {
         ReleaseInfo rel = fetchLatestGitHubRelease();
         if (!rel.checkedOk) rc = 2;
         else rc = rel.updateAvailable ? 10 : 0;
+    } else if (applyMode && !localZipPath.empty() && !isProcessElevated()) {
+        // Elevate immediately before modifying install folder
+        if (!relaunchElevatedForUpdate(installDir, fs::path(localZipPath))) {
+            rc = 1;
+        }
     } else {
         UpdaterWindow win(hInst);
-        rc = win.run(nCmdShow, autoInstall);
+        rc = win.run(nCmdShow, autoInstall, applyMode, noLaunch, installDir, fs::path(localZipPath));
     }
     CoUninitialize();
     return rc;

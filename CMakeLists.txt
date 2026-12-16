@@ -146,7 +146,7 @@ add_executable(lynxion-updater WIN32
 )
 target_compile_definitions(lynxion-updater PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 target_include_directories(lynxion-updater PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-target_link_libraries(lynxion-updater PRIVATE d2d1 dwrite windowscodecs winhttp shell32 ole32 user32 gdi32)
+target_link_libraries(lynxion-updater PRIVATE d2d1 dwrite windowscodecs winhttp shell32 ole32 user32 gdi32 advapi32)
 
 add_executable(lynxion_sfx_packer src/sfx_packer_main.cpp)
 target_compile_definitions(lynxion_sfx_packer PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)

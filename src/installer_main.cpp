@@ -5,6 +5,7 @@
 #include <shlobj.h>
 #include <shellapi.h>
 #include <shobjidl.h>
+#include <tlhelp32.h>
 #include <wincodec.h>
 #include <windows.h>
 #include <windowsx.h>
@@ -476,9 +477,49 @@ void InstallerApp::startInstall() {
     m_worker = std::thread([this]() { workerThread(); });
 }
 
+void stopRunningTargetProcesses(const fs::path& installDir) {
+    std::wstring prefix = installDir.lexically_normal().wstring();
+    for (wchar_t& c : prefix) c = static_cast<wchar_t>(towlower(c));
+    if (!prefix.empty() && prefix.back() != L'\\' && prefix.back() != L'/') prefix.push_back(L'\\');
+
+    DWORD selfPid = GetCurrentProcessId();
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return;
+
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    if (Process32FirstW(snap, &pe)) {
+        do {
+            if (pe.th32ProcessID == 0 || pe.th32ProcessID == selfPid) continue;
+            std::wstring exeName = pe.szExeFile;
+            for (wchar_t& c : exeName) c = static_cast<wchar_t>(towlower(c));
+            if (exeName != L"lynxion.exe" && exeName != L"lynxion-updater.exe" &&
+                exeName != L"webkitwebprocess.exe" && exeName != L"webkitnetworkprocess.exe" &&
+                exeName != L"webkitgpuprocess.exe") {
+                continue;
+            }
+            HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pe.th32ProcessID);
+            if (!hp) continue;
+            wchar_t fullPath[MAX_PATH]{};
+            DWORD cch = MAX_PATH;
+            if (QueryFullProcessImageNameW(hp, 0, fullPath, &cch)) {
+                std::wstring norm = fs::path(fullPath).lexically_normal().wstring();
+                for (wchar_t& c : norm) c = static_cast<wchar_t>(towlower(c));
+                if (norm.rfind(prefix, 0) == 0) {
+                    TerminateProcess(hp, 0);
+                    WaitForSingleObject(hp, 2500);
+                }
+            }
+            CloseHandle(hp);
+        } while (Process32NextW(snap, &pe));
+    }
+    CloseHandle(snap);
+}
+
 void InstallerApp::workerThread() {
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
+    stopRunningTargetProcesses(m_targetDir);
     std::error_code ec;
     fs::create_directories(m_targetDir, ec);
 
