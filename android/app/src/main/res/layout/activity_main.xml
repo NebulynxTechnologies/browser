@@ -7,15 +7,25 @@
     android:layout_height="match_parent"
     android:background="@color/lynxion_bg_dark">
 
-    <!-- Fullscreen Edge-to-Edge GeckoView Content Host -->
+    <!-- Dedicated Background Behind Status Bar so Web Content Never Goes Under Status Bar -->
+    <View
+        android:id="@+id/statusBarScrim"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:background="@color/lynxion_bg_dark"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toTopOf="parent" />
+
+    <!-- GeckoView Content Host Bounded Cleanly Between Status Bar Scrim & Bottom URL Bar Host -->
     <FrameLayout
         android:id="@+id/contentHost"
         android:layout_width="0dp"
         android:layout_height="0dp"
-        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintBottom_toTopOf="@+id/bottomBarHost"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent">
+        app:layout_constraintTop_toBottomOf="@+id/statusBarScrim">
 
         <org.mozilla.geckoview.GeckoView
             android:id="@+id/geckoView"
@@ -34,7 +44,7 @@
             <LinearLayout
                 android:id="@+id/tabGridHeader"
                 android:layout_width="match_parent"
-                android:layout_height="60dp"
+                android:layout_height="56dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal"
                 android:paddingStart="16dp"
@@ -114,11 +124,11 @@
                 android:paddingStart="10dp"
                 android:paddingTop="6dp"
                 android:paddingEnd="10dp"
-                android:paddingBottom="96dp" />
+                android:paddingBottom="14dp" />
         </LinearLayout>
     </FrameLayout>
 
-    <!-- Subtle Top Progress Line -->
+    <!-- Subtle Top Progress Line Right Below Status Bar Scrim -->
     <ProgressBar
         android:id="@+id/pageProgress"
         style="?android:attr/progressBarStyleHorizontal"
@@ -129,15 +139,15 @@
         android:visibility="gone"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
+        app:layout_constraintTop_toBottomOf="@+id/statusBarScrim" />
 
-    <!-- Omnibox Suggestions Glass Sheet (pops upward above floating bottom bar) -->
+    <!-- Omnibox Suggestions Glass Sheet (pops upward above bottom bar host) -->
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/suggestionsList"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginStart="16dp"
-        android:layout_marginEnd="16dp"
+        android:layout_marginStart="14dp"
+        android:layout_marginEnd="14dp"
         android:layout_marginBottom="8dp"
         android:elevation="16dp"
         android:maxHeight="250dp"
@@ -152,8 +162,8 @@
         android:id="@+id/findInPageBar"
         android:layout_width="0dp"
         android:layout_height="44dp"
-        android:layout_marginStart="16dp"
-        android:layout_marginEnd="16dp"
+        android:layout_marginStart="14dp"
+        android:layout_marginEnd="14dp"
         android:layout_marginBottom="8dp"
         android:elevation="14dp"
         android:gravity="center_vertical"
@@ -161,7 +171,7 @@
         android:paddingStart="14dp"
         android:paddingEnd="10dp"
         android:visibility="gone"
-        app:layout_constraintBottom_toTopOf="@+id/floatingBottomDock"
+        app:layout_constraintBottom_toTopOf="@+id/bottomBarHost"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent">
 
@@ -208,96 +218,111 @@
             android:textSize="18sp" />
     </LinearLayout>
 
-    <!-- Floating Translucent Glass Pill Dock (Image 1 expanded <-> Image 2 compact on scroll) -->
+    <!-- Dedicated Bottom Background Container Behind Floating URL Bar (keeps non-scrolled sites clear) -->
     <LinearLayout
-        android:id="@+id/floatingBottomDock"
+        android:id="@+id/bottomBarHost"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginStart="14dp"
-        android:layout_marginEnd="14dp"
-        android:layout_marginBottom="14dp"
+        android:background="@color/lynxion_bg_dark"
         android:elevation="12dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:padding="5dp"
+        android:orientation="vertical"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent">
 
-        <!-- Inner Glass URL Pill (Shield checkmark left, centered domain/URL) -->
+        <View
+            android:id="@+id/bottomBarDivider"
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/lynxion_border_dark" />
+
         <LinearLayout
-            android:id="@+id/omniboxPill"
-            android:layout_width="0dp"
-            android:layout_height="46dp"
-            android:layout_weight="1"
+            android:id="@+id/floatingBottomDock"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_marginTop="8dp"
+            android:layout_marginEnd="12dp"
+            android:layout_marginBottom="8dp"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp">
+            android:padding="4dp">
 
-            <ImageView
-                android:id="@+id/btnShields"
-                android:layout_width="22dp"
-                android:layout_height="22dp"
-                android:layout_marginEnd="6dp"
-                android:clickable="true"
-                android:contentDescription="Shields"
-                android:focusable="true"
-                android:src="@drawable/ic_shield_check" />
-
-            <EditText
-                android:id="@+id/omniboxEdit"
+            <!-- Inner Pill URL Bar (Shield checkmark left, centered domain/URL) -->
+            <LinearLayout
+                android:id="@+id/omniboxPill"
                 android:layout_width="0dp"
-                android:layout_height="match_parent"
+                android:layout_height="44dp"
                 android:layout_weight="1"
-                android:background="@null"
-                android:fontFamily="@font/outfit"
-                android:gravity="center"
-                android:hint="@string/omnibox_hint"
-                android:imeOptions="actionGo"
-                android:inputType="textUri"
-                android:selectAllOnFocus="true"
-                android:singleLine="true"
-                android:textColor="@color/lynxion_text_dark"
-                android:textColorHint="@color/lynxion_muted_dark"
-                android:textSize="14.5sp" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp">
+
+                <ImageView
+                    android:id="@+id/btnShields"
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:layout_marginEnd="6dp"
+                    android:clickable="true"
+                    android:contentDescription="Shields"
+                    android:focusable="true"
+                    android:src="@drawable/ic_shield_check" />
+
+                <EditText
+                    android:id="@+id/omniboxEdit"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:background="@null"
+                    android:fontFamily="@font/outfit"
+                    android:gravity="center"
+                    android:hint="@string/omnibox_hint"
+                    android:imeOptions="actionGo"
+                    android:inputType="textUri"
+                    android:selectAllOnFocus="true"
+                    android:singleLine="true"
+                    android:textColor="@color/lynxion_text_dark"
+                    android:textColorHint="@color/lynxion_muted_dark"
+                    android:textSize="14.5sp" />
+            </LinearLayout>
+
+            <!-- Middle Circular 4-Square Tab Grid Button -->
+            <FrameLayout
+                android:id="@+id/btnTabGridWrap"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:layout_marginStart="6dp"
+                android:clickable="true"
+                android:focusable="true">
+
+                <ImageView
+                    android:id="@+id/btnTabGridIcon"
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:layout_gravity="center"
+                    android:contentDescription="Tab Grid"
+                    android:src="@drawable/ic_tab_grid_4" />
+            </FrameLayout>
+
+            <!-- Right Circular 2-Line Menu Button -->
+            <FrameLayout
+                android:id="@+id/btnMenuWrap"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:layout_marginStart="6dp"
+                android:clickable="true"
+                android:focusable="true">
+
+                <ImageView
+                    android:id="@+id/btnMenuIcon"
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:layout_gravity="center"
+                    android:contentDescription="Menu"
+                    android:src="@drawable/ic_menu_two_line" />
+            </FrameLayout>
         </LinearLayout>
-
-        <!-- Middle Circular 4-Square Tab Grid Button -->
-        <FrameLayout
-            android:id="@+id/btnTabGridWrap"
-            android:layout_width="46dp"
-            android:layout_height="46dp"
-            android:layout_marginStart="7dp"
-            android:clickable="true"
-            android:focusable="true">
-
-            <ImageView
-                android:id="@+id/btnTabGridIcon"
-                android:layout_width="20dp"
-                android:layout_height="20dp"
-                android:layout_gravity="center"
-                android:contentDescription="Tab Grid"
-                android:src="@drawable/ic_tab_grid_4" />
-        </FrameLayout>
-
-        <!-- Right Circular 2-Line Menu Button -->
-        <FrameLayout
-            android:id="@+id/btnMenuWrap"
-            android:layout_width="46dp"
-            android:layout_height="46dp"
-            android:layout_marginStart="7dp"
-            android:clickable="true"
-            android:focusable="true">
-
-            <ImageView
-                android:id="@+id/btnMenuIcon"
-                android:layout_width="22dp"
-                android:layout_height="22dp"
-                android:layout_gravity="center"
-                android:contentDescription="Menu"
-                android:src="@drawable/ic_menu_two_line" />
-        </FrameLayout>
     </LinearLayout>
 
 </androidx.constraintlayout.widget.ConstraintLayout>

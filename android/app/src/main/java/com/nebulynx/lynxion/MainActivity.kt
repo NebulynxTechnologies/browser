@@ -50,6 +50,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var runtime: GeckoRuntime
 
     private lateinit var rootContainer: ViewGroup
+    private lateinit var statusBarScrim: View
     private lateinit var pageProgress: ProgressBar
     private lateinit var geckoView: GeckoView
     private lateinit var tabGridOverlay: LinearLayout
@@ -68,6 +69,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var findNextBtn: TextView
     private lateinit var findCloseBtn: TextView
 
+    private lateinit var bottomBarHost: LinearLayout
+    private lateinit var bottomBarDivider: View
     private lateinit var floatingBottomDock: LinearLayout
     private lateinit var omniboxPill: LinearLayout
     private lateinit var btnShields: ImageView
@@ -83,8 +86,7 @@ class MainActivity : AppCompatActivity() {
     private var tabGridOpen = false
     private var isDockCompact = false
     private var lastScrollY = 0
-    private var systemBottomInset = 0
-    private var systemTopInset = 0
+    private var lastDockToggleMs = 0L
 
     private lateinit var tabGridAdapter: TabGridAdapter
     private lateinit var suggestionsAdapter: SuggestionsAdapter
@@ -196,6 +198,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun bindViews() {
         rootContainer = findViewById(R.id.rootContainer)
+        statusBarScrim = findViewById(R.id.statusBarScrim)
         pageProgress = findViewById(R.id.pageProgress)
         geckoView = findViewById(R.id.geckoView)
         tabGridOverlay = findViewById(R.id.tabGridOverlay)
@@ -214,6 +217,8 @@ class MainActivity : AppCompatActivity() {
         findNextBtn = findViewById(R.id.findNextBtn)
         findCloseBtn = findViewById(R.id.findCloseBtn)
 
+        bottomBarHost = findViewById(R.id.bottomBarHost)
+        bottomBarDivider = findViewById(R.id.bottomBarDivider)
         floatingBottomDock = findViewById(R.id.floatingBottomDock)
         omniboxPill = findViewById(R.id.omniboxPill)
         btnShields = findViewById(R.id.btnShields)
@@ -229,26 +234,24 @@ class MainActivity : AppCompatActivity() {
         ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { _, insets ->
             val sys = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-            systemTopInset = sys.top
-            systemBottomInset = maxOf(sys.bottom, ime.bottom)
+            val topH = sys.top
+            val bottomPad = maxOf(sys.bottom, ime.bottom)
 
-            val dockLp = floatingBottomDock.layoutParams as ViewGroup.MarginLayoutParams
-            dockLp.bottomMargin = systemBottomInset + (12 * density).toInt()
-            floatingBottomDock.layoutParams = dockLp
+            statusBarScrim.layoutParams = statusBarScrim.layoutParams.apply {
+                height = topH
+            }
+
+            bottomBarHost.setPadding(0, 0, 0, bottomPad)
 
             tabGridHeader.setPadding(
                 (16 * density).toInt(),
-                systemTopInset + (8 * density).toInt(),
+                (10 * density).toInt(),
                 (14 * density).toInt(),
                 (6 * density).toInt()
             )
             tabGridHeader.layoutParams = tabGridHeader.layoutParams.apply {
                 height = ViewGroup.LayoutParams.WRAP_CONTENT
             }
-
-            val progLp = pageProgress.layoutParams as ViewGroup.MarginLayoutParams
-            progLp.topMargin = systemTopInset
-            pageProgress.layoutParams = progLp
 
             insets
         }
@@ -661,6 +664,11 @@ class MainActivity : AppCompatActivity() {
         tab.session.scrollDelegate = object : GeckoSession.ScrollDelegate {
             override fun onScrollChanged(session: GeckoSession, scrollX: Int, scrollY: Int) {
                 if (tab.id != activeTabId || !storage.settings.compactDockOnScroll || omniboxEdit.hasFocus() || tabGridOpen) return
+                val now = System.currentTimeMillis()
+                if (now - lastDockToggleMs < 320L) {
+                    lastScrollY = scrollY
+                    return
+                }
                 val dy = scrollY - lastScrollY
                 if (scrollY > 48 && dy > 16) {
                     setDockCompact(true)
@@ -675,9 +683,19 @@ class MainActivity : AppCompatActivity() {
     private fun setDockCompact(compact: Boolean) {
         if (isDockCompact == compact) return
         isDockCompact = compact
-        TransitionManager.beginDelayedTransition(floatingBottomDock)
+        lastDockToggleMs = System.currentTimeMillis()
+        val d = resources.displayMetrics.density
+        TransitionManager.beginDelayedTransition(bottomBarHost)
         btnShields.visibility = if (compact) View.GONE else View.VISIBLE
         btnTabGridWrap.visibility = if (compact) View.GONE else View.VISIBLE
+        val pillLp = omniboxPill.layoutParams
+        pillLp.height = ((if (compact) 38f else 44f) * d).toInt()
+        omniboxPill.layoutParams = pillLp
+        val menuLp = btnMenuWrap.layoutParams
+        val mSz = ((if (compact) 38f else 44f) * d).toInt()
+        menuLp.width = mSz
+        menuLp.height = mSz
+        btnMenuWrap.layoutParams = menuLp
         applyDockGlassStyle(currentPalette())
     }
 
@@ -832,6 +850,9 @@ class MainActivity : AppCompatActivity() {
             isAppearanceLightNavigationBars = pal.light
         }
         rootContainer.setBackgroundColor(pal.bgPrimary)
+        statusBarScrim.setBackgroundColor(pal.bgPrimary)
+        bottomBarHost.setBackgroundColor(pal.bgPrimary)
+        bottomBarDivider.setBackgroundColor(pal.border)
         tabGridOverlay.setBackgroundColor(pal.bgPrimary)
         tabGridTitle.setTextColor(pal.textPrimary)
         tabGridLogo.setImageResource(if (pal.light) R.drawable.symbolic_light else R.drawable.symbolic_dark)
