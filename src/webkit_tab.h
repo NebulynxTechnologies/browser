@@ -4,6 +4,7 @@
 #include "browser_state.h"
 #include "chromium_tab.h"
 #include "extensions.h"
+#include "media_bridge.h"
 
 #include <WebKit/WebKit2_C.h>
 #include <windows.h>
@@ -59,6 +60,7 @@ public:
     BrowserState* state() const { return m_state; }
     AdblockEngine* adblock() const { return m_adblock; }
     ExtensionManager* extensions() const { return m_extensions; }
+    uint16_t mediaPort() const { return m_mediaBridge ? m_mediaBridge->port() : 0; }
 
 private:
     void rebuildUserScripts();
@@ -75,6 +77,7 @@ private:
     AdblockEngine* m_adblock = nullptr;
     ExtensionManager* m_extensions = nullptr;
     TabEventSink* m_sink = nullptr;
+    std::unique_ptr<MediaBridge> m_mediaBridge;
 
     WKWebsiteDataStoreRef m_dataStore = nullptr;
     WKContextRef m_context = nullptr;
@@ -173,6 +176,8 @@ private:
         WKPageRef page, WKNavigationRef nav, WKErrorRef error, WKTypeRef userData, const void* clientInfo);
     static void didFailProvisionalNavigation(
         WKPageRef page, WKNavigationRef nav, WKErrorRef error, WKTypeRef userData, const void* clientInfo);
+    static void didFailProvisionalLoadInSubframe(
+        WKPageRef page, WKNavigationRef nav, WKFrameInfoRef subframe, WKErrorRef error, WKTypeRef userData, const void* clientInfo);
     static void didReceiveAuthenticationChallenge(
         WKPageRef page, WKAuthenticationChallengeRef challenge, const void* clientInfo);
     static void webProcessDidCrash(WKPageRef page, const void* clientInfo);

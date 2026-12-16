@@ -28,6 +28,8 @@ add_executable(lynxion WIN32
     src/chromium_tab.h
     src/downloader.cpp
     src/downloader.h
+    src/media_bridge.cpp
+    src/media_bridge.h
     src/browser_state.cpp
     src/browser_state.h
     src/adblock.cpp
@@ -71,6 +73,7 @@ target_link_libraries(lynxion PRIVATE
     windowscodecs
     winhttp
     wininet
+    ws2_32
     ole32
     comctl32
     user32

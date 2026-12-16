@@ -42,4 +42,7 @@ private:
 // Generates the live Reader View & Dia Page Extractor script injected on normal web pages
 const char* pageUtilitiesScriptSource();
 
+// Generates WebKit YouTube & HTML5 native video recovery script wired to loopback MediaBridge
+std::string buildVideoPlaybackScript(uint16_t mediaPort);
+
 } // namespace lynxion

@@ -390,7 +390,26 @@ std::string AdblockEngine::buildDocumentStartScript(const BrowserSettings& setti
   const REDUCE_MOTION = )JS" << (settings.reduceMotion ? "true" : "false") << R"JS(;
   const HIGH_CONTRAST = )JS" << (settings.highContrastWeb ? "true" : "false") << R"JS(;
   const SMOOTH_SCROLL = )JS" << (settings.smoothScrolling ? "true" : "false") << R"JS(;
+  const LIGHT_UI = )JS" << (settings.lightUi ? "true" : "false") << R"JS(;
   const WEB_EXTENSIONS = )JS" << (settings.webExtensionsPerf ? "true" : "false") << R"JS(;
+
+  // 0a. Honest WebKit WinCairo codec capability reporting so multi-source players pick H.264/AAC MP4 over unplayable WebM/HLS
+  try {
+    if (typeof HTMLMediaElement !== 'undefined' && HTMLMediaElement.prototype && HTMLMediaElement.prototype.canPlayType) {
+      const origCanPlayType = HTMLMediaElement.prototype.canPlayType;
+      HTMLMediaElement.prototype.canPlayType = function(type) {
+        try {
+          const t = String(type || '').toLowerCase();
+          if (t.includes('webm') || t.includes('vp8') || t.includes('vp9') || t.includes('vp09') ||
+              t.includes('av01') || t.includes('av1') || t.includes('opus') || t.includes('vorbis') ||
+              t.includes('theora') || t.includes('mpegurl')) {
+            return '';
+          }
+        } catch (_) {}
+        return origCanPlayType.apply(this, arguments);
+      };
+    }
+  } catch (_) {}
   const PAUSED_SITE_HOSTS = )JS";
     emitSetArray(m_pausedFirstPartyHosts);
     js << R"JS(;
@@ -472,6 +491,8 @@ std::string AdblockEngine::buildDocumentStartScript(const BrowserSettings& setti
       if (typeof Navigator !== 'undefined' && Navigator.prototype.sendBeacon) {
         Navigator.prototype.sendBeacon = () => true;
       }
+    } catch (_) {}
+  }
   // Hyperlink auditing (<a ping>) removal only if shields don't already wrap setAttribute
   if (BLOCK_PING_BEACON && !ADBLOCK_ENABLED) {
     try {
@@ -491,7 +512,7 @@ std::string AdblockEngine::buildDocumentStartScript(const BrowserSettings& setti
     } catch (_) {}
   }
 
-  if (REDUCE_MOTION || HIGH_CONTRAST || SMOOTH_SCROLL) {
+  if (REDUCE_MOTION || HIGH_CONTRAST || SMOOTH_SCROLL || !LIGHT_UI) {
     try {
       const injectA11yCss = () => {
         const parent = document.head || document.documentElement;
@@ -502,7 +523,17 @@ std::string AdblockEngine::buildDocumentStartScript(const BrowserSettings& setti
         if (SMOOTH_SCROLL && !REDUCE_MOTION) {
           css += 'html { scroll-behavior: smooth; }\n';
         }
-        css += '@media (prefers-color-scheme: dark) { ::-webkit-scrollbar { width: 10px; height: 10px; background: #18181b; } ::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 6px; border: 2px solid #18181b; } ::-webkit-scrollbar-thumb:hover { background: #52525b; } ::-webkit-scrollbar-corner { background: #18181b; } }\n';
+        if (!LIGHT_UI) {
+          css += 'html { color-scheme: dark; }\n';
+          css += 'html, body, ytd-app { scrollbar-color: #3f3f46 #121214; }\n';
+          css += '::-webkit-scrollbar { width: 10px !important; height: 10px !important; background: #121214 !important; }\n';
+          css += '::-webkit-scrollbar-track { background: #121214 !important; }\n';
+          css += '::-webkit-scrollbar-thumb { background: #3f3f46 !important; border-radius: 6px !important; border: 2px solid #121214 !important; }\n';
+          css += '::-webkit-scrollbar-thumb:hover { background: #52525b !important; }\n';
+          css += '::-webkit-scrollbar-corner { background: #121214 !important; }\n';
+        } else {
+          css += '@media (prefers-color-scheme: dark) { ::-webkit-scrollbar { width: 10px; height: 10px; background: #18181b; } ::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 6px; border: 2px solid #18181b; } ::-webkit-scrollbar-thumb:hover { background: #52525b; } ::-webkit-scrollbar-corner { background: #18181b; } }\n';
+        }
         if (REDUCE_MOTION) {
           css += '*, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }\n';
         }
@@ -1057,6 +1088,304 @@ const char* pageUtilitiesScriptSource() {
   };
 })();
 )JS";
+}
+
+std::string buildVideoPlaybackScript(uint16_t mediaPort) {
+    if (mediaPort == 0) return {};
+    std::ostringstream js;
+    js << R"JS(
+(function() {
+  if (window.__lynxionVideoBridgeInit) return;
+  window.__lynxionVideoBridgeInit = true;
+  const MEDIA_BASE = 'http://127.0.0.1:)JS" << mediaPort << R"JS(';
+
+  // Prune unplayable WebM/Ogg/HLS <source> elements when a playable MP4 <source> is present
+  function pruneUnplayableSources(el) {
+    try {
+      if (!el || el.tagName !== 'VIDEO' || (el.dataset && el.dataset.lynxionPruned)) return;
+      const sources = Array.from(el.querySelectorAll('source'));
+      if (sources.length < 2) return;
+      const hasMp4 = sources.some(s => {
+        const t = (s.type || '').toLowerCase();
+        const u = (s.src || '').toLowerCase();
+        return t.includes('mp4') || /\.mp4(\?|#|$)/i.test(u);
+      });
+      if (!hasMp4) return;
+      let removed = false;
+      for (const s of sources) {
+        const t = (s.type || '').toLowerCase();
+        const u = (s.src || '').toLowerCase();
+        if (t.includes('webm') || t.includes('ogg') || t.includes('theora') || t.includes('mpegurl') ||
+            /\.(webm|ogv|ogg|m3u8)(\?|#|$)/i.test(u)) {
+          s.remove();
+          removed = true;
+        }
+      }
+      if (removed) {
+        el.dataset.lynxionPruned = '1';
+        el.load();
+      }
+    } catch (_) {}
+  }
+  document.addEventListener('loadstart', function(e) {
+    if (e && e.target && e.target.tagName === 'VIDEO') pruneUnplayableSources(e.target);
+  }, true);
+  document.querySelectorAll('video').forEach(pruneUnplayableSources);
+
+  // Generic HTML5 <video> fallback recovery for non-YouTube sites
+  document.addEventListener('error', function(e) {
+    try {
+      const el = e && e.target;
+      if (!el || el.tagName !== 'VIDEO') return;
+      if (el.dataset && el.dataset.lynxionRecovered) return;
+      const curSrc = el.currentSrc || el.src || '';
+      if (!curSrc || curSrc.startsWith(MEDIA_BASE)) return;
+
+      // 1. Prefer sibling MP4 <source> if native failed on WebM/Ogg/HLS
+      const sources = Array.from(el.querySelectorAll('source'));
+      const mp4Source = sources.find(s => {
+        const t = (s.type || '').toLowerCase();
+        const u = (s.src || '').toLowerCase();
+        return (t.includes('mp4') || /\.mp4(\?|$)/i.test(u)) && s.src !== curSrc;
+      });
+      if (mp4Source && mp4Source.src) {
+        el.dataset.lynxionRecovered = '1';
+        el.src = mp4Source.src;
+        el.load();
+        el.play().catch(() => {});
+        return;
+      }
+
+      // 2. If direct MP4 URL failed inside MediaFoundation (CORS/Referer/UA/TLS), route via WinHTTP Range proxy
+      if (/\.mp4(\?|#|$)/i.test(curSrc) && /^https?:\/\//i.test(curSrc)) {
+        el.dataset.lynxionRecovered = '1';
+        el.src = MEDIA_BASE + '/proxy?u=' + encodeURIComponent(curSrc);
+        el.load();
+        el.play().catch(() => {});
+      }
+    } catch (_) {}
+  }, true);
+
+  const host = (location.hostname || '').toLowerCase();
+  const isYt = (host === 'www.youtube.com' || host === 'youtube.com' || host === 'm.youtube.com' || host === 'www.youtube-nocookie.com');
+  if (!isYt) return;
+
+  function getYouTubeVideoId() {
+    try {
+      const p = location.pathname || '';
+      if (p.startsWith('/watch')) {
+        return new URLSearchParams(location.search).get('v') || '';
+      }
+      if (p.startsWith('/shorts/')) {
+        return p.slice(8).split('/')[0] || '';
+      }
+      if (p.startsWith('/embed/')) {
+        return p.slice(7).split('/')[0] || '';
+      }
+    } catch (_) {}
+    return '';
+  }
+
+  let currentVid = '';
+  let currentQuality = 480;
+  let attachTimer = null;
+
+  function cleanupOverlay() {
+    document.querySelectorAll('.lynxion-active').forEach(el => el.classList.remove('lynxion-active'));
+    const old = document.getElementById('__lynxion_yt_host');
+    if (old) {
+      const v = old.querySelector('video');
+      if (v) { try { v.pause(); v.removeAttribute('src'); v.load(); } catch (_) {} }
+      old.remove();
+    }
+  }
+
+  function findPlayerContainer() {
+    return document.getElementById('movie_player') ||
+           document.getElementById('shorts-player') ||
+           document.querySelector('.html5-video-player');
+  }
+
+  function hasWorkingNativePlayer(container) {
+    if (!container) return false;
+    if (container.querySelector('.ytp-error, .ytp-error-content-wrap-reason')) return false;
+    const v = container.querySelector('video:not(#__lynxion_yt_video)');
+    return !!(v && v.readyState >= 2 && v.videoWidth > 0 && !v.error);
+  }
+
+  function mountPlayer(vid, quality) {
+    const container = findPlayerContainer();
+    if (!container) return;
+    if (hasWorkingNativePlayer(container)) return;
+
+    // Mute/stop dead placeholder YouTube <video> if present
+    const deadVid = container.querySelector('video:not(#__lynxion_yt_video)');
+    if (deadVid) {
+      try { deadVid.pause(); deadVid.muted = true; } catch (_) {}
+    }
+
+    let hostDiv = document.getElementById('__lynxion_yt_host');
+    if (!hostDiv) {
+      hostDiv = document.createElement('div');
+      hostDiv.id = '__lynxion_yt_host';
+      hostDiv.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;background:#000;z-index:120;display:flex;align-items:center;justify-content:center;overflow:hidden;';
+      if (getComputedStyle(container).position === 'static') {
+        container.style.position = 'relative';
+      }
+      if (!document.getElementById('__lynxion_yt_hide_dead')) {
+        const st = document.createElement('style');
+        st.id = '__lynxion_yt_hide_dead';
+        st.textContent = '#movie_player.lynxion-active .ytp-chrome-bottom, #movie_player.lynxion-active .ytp-chrome-top, #movie_player.lynxion-active .ytp-gradient-bottom, #movie_player.lynxion-active .ytp-gradient-top, #movie_player.lynxion-active .ytp-error, #movie_player.lynxion-active .ytp-cued-thumbnail-overlay, #movie_player.lynxion-active .ytp-spinner { display: none !important; opacity: 0 !important; pointer-events: none !important; }';
+        (document.head || document.documentElement).appendChild(st);
+      }
+      container.classList.add('lynxion-active');
+      container.appendChild(hostDiv);
+    }
+
+    const streamUrl = MEDIA_BASE + '/yt/play?v=' + encodeURIComponent(vid) + '&q=' + quality;
+    hostDiv.replaceChildren();
+
+    const video = document.createElement('video');
+    video.id = '__lynxion_yt_video';
+    video.controls = true;
+    video.autoplay = true;
+    video.playsInline = true;
+    video.preload = 'auto';
+    video.style.cssText = 'width:100%;height:100%;max-width:100%;max-height:100%;object-fit:contain;background:#000;outline:none;';
+    video.src = streamUrl;
+
+    const statusBadge = document.createElement('div');
+    statusBadge.style.cssText = 'position:absolute;top:12px;left:12px;padding:5px 11px;border-radius:999px;background:rgba(15,15,18,0.78);color:#e4e4e7;font:500 12px/1.2 Outfit,Segoe UI,sans-serif;pointer-events:none;border:1px solid rgba(255,255,255,0.12);backdrop-filter:blur(8px);';
+    statusBadge.textContent = 'Loading H.264 stream...';
+
+    const qualSelect = document.createElement('select');
+    qualSelect.style.cssText = 'position:absolute;top:12px;right:12px;padding:4px 8px;border-radius:8px;background:rgba(15,15,18,0.82);color:#fff;font:500 12px Outfit,Segoe UI,sans-serif;border:1px solid rgba(255,255,255,0.18);cursor:pointer;z-index:2;';
+    const defOpt = document.createElement('option');
+    defOpt.value = String(quality);
+    defOpt.textContent = quality + 'p MP4';
+    qualSelect.appendChild(defOpt);
+    qualSelect.onchange = function() {
+      const nq = parseInt(qualSelect.value, 10) || 480;
+      const t = video.currentTime || 0;
+      currentQuality = nq;
+      video.src = MEDIA_BASE + '/yt/play?v=' + encodeURIComponent(vid) + '&q=' + nq;
+      video.addEventListener('loadedmetadata', function restoreT() {
+        video.removeEventListener('loadedmetadata', restoreT);
+        if (t > 0.5 && Number.isFinite(video.duration)) video.currentTime = Math.min(t, video.duration);
+        video.play().catch(() => {});
+      });
+    };
+
+    video.addEventListener('canplay', () => {
+      statusBadge.style.display = 'none';
+      video.play().catch(() => {});
+    });
+    video.addEventListener('playing', () => {
+      statusBadge.style.display = 'none';
+    });
+    video.addEventListener('error', () => {
+      statusBadge.style.display = 'block';
+      statusBadge.textContent = 'Stream error — retrying lower quality...';
+      if (quality > 360) {
+        mountPlayer(vid, 360);
+      } else {
+        statusBadge.textContent = 'Unable to load video stream';
+      }
+    });
+
+    hostDiv.appendChild(video);
+    hostDiv.appendChild(statusBadge);
+    hostDiv.appendChild(qualSelect);
+
+    // Fetch available qualities asynchronously
+    fetch(MEDIA_BASE + '/yt/meta?v=' + encodeURIComponent(vid))
+      .then(r => r.ok ? r.json() : null)
+      .then(meta => {
+        if (!meta || !meta.ok || !Array.isArray(meta.qualities) || meta.qualities.length === 0) return;
+        qualSelect.replaceChildren();
+        let bestSel = meta.qualities[0];
+        for (const qv of meta.qualities) {
+          if (qv <= quality) bestSel = qv;
+        }
+        for (const qv of meta.qualities) {
+          const op = document.createElement('option');
+          op.value = String(qv);
+          op.textContent = qv + 'p';
+          if (qv === bestSel) op.selected = true;
+          qualSelect.appendChild(op);
+        }
+      })
+      .catch(() => {});
+  }
+
+  function scheduleCheck(immediate) {
+    if (attachTimer) { clearTimeout(attachTimer); attachTimer = null; }
+    const vid = getYouTubeVideoId();
+    if (!vid) {
+      currentVid = '';
+      cleanupOverlay();
+      return;
+    }
+    const container = findPlayerContainer();
+    const hasErr = !!(container && container.querySelector('.ytp-error, .ytp-error-content-wrap-reason'));
+    if (vid === currentVid && document.getElementById('__lynxion_yt_video')) return;
+
+    attachTimer = setTimeout(() => {
+      const latestVid = getYouTubeVideoId();
+      if (!latestVid) return;
+      const c = findPlayerContainer();
+      if (!c) {
+        scheduleCheck(false);
+        return;
+      }
+      if (hasWorkingNativePlayer(c)) return;
+      currentVid = latestVid;
+      mountPlayer(latestVid, currentQuality);
+    }, (immediate || hasErr) ? 80 : 650);
+  }
+
+  // Keyboard shortcuts for integrated player
+  document.addEventListener('keydown', function(e) {
+    const v = document.getElementById('__lynxion_yt_video');
+    if (!v) return;
+    const active = document.activeElement;
+    if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)) return;
+    if (e.key === ' ' || e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      if (v.paused) v.play().catch(() => {}); else v.pause();
+    } else if (e.key.toLowerCase() === 'm') {
+      v.muted = !v.muted;
+    } else if (e.key.toLowerCase() === 'f') {
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      else (v.requestFullscreen ? v.requestFullscreen() : Promise.resolve()).catch(() => {});
+    } else if (e.key === 'ArrowLeft' || e.key.toLowerCase() === 'j') {
+      v.currentTime = Math.max(0, v.currentTime - (e.key.toLowerCase() === 'j' ? 10 : 5));
+    } else if (e.key === 'ArrowRight' || e.key.toLowerCase() === 'l') {
+      v.currentTime = Math.min(v.duration || 1e9, v.currentTime + (e.key.toLowerCase() === 'l' ? 10 : 5));
+    }
+  }, false);
+
+  window.addEventListener('yt-navigate-finish', () => { currentVid = ''; cleanupOverlay(); scheduleCheck(false); });
+  window.addEventListener('popstate', () => { currentVid = ''; cleanupOverlay(); scheduleCheck(false); });
+  let lastHref = location.href;
+  setInterval(() => {
+    if (location.href !== lastHref) {
+      lastHref = location.href;
+      currentVid = '';
+      cleanupOverlay();
+      scheduleCheck(false);
+    } else if (getYouTubeVideoId() && !document.getElementById('__lynxion_yt_video')) {
+      const c = findPlayerContainer();
+      if (c && c.querySelector('.ytp-error, .ytp-error-content-wrap-reason')) {
+        scheduleCheck(true);
+      }
+    }
+  }, 500);
+
+  scheduleCheck(false);
+})();
+)JS";
+    return js.str();
 }
 
 } // namespace lynxion

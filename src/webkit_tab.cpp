@@ -29,6 +29,7 @@
 #include <WebKit/WKScriptMessageRef.h>
 #include <WebKit/WKSecurityOriginRef.h>
 #include <WebKit/WKURLRequest.h>
+#include <WebKit/WKURLResponse.h>
 #include <WebKit/WKUserContentControllerRef.h>
 #include <WebKit/WKUserScriptRef.h>
 #include <WebKit/WKWebsiteDataStoreConfigurationRef.h>
@@ -178,12 +179,19 @@ WebKitEngine::WebKitEngine(
     WKUserContentControllerAddScriptMessageHandler(m_userContentController, handlerName, onScriptMessage, this);
     WKRelease(handlerName);
 
+    m_mediaBridge = std::make_unique<MediaBridge>();
+    m_mediaBridge->start();
+
     applySettingsAndRebuildScripts();
 }
 
 WebKitEngine::~WebKitEngine() {
     m_sink = nullptr;
     m_activeDownloads.clear();
+    if (m_mediaBridge) {
+        m_mediaBridge->stop();
+        m_mediaBridge.reset();
+    }
     if (m_context) {
         WKContextSetDownloadClient(m_context, nullptr);
     }
@@ -315,6 +323,11 @@ void WebKitEngine::rebuildUserScripts() {
 
     // 5. Experimental Chrome Web Store "Add to Lynxion" integration
     addScript(m_extensions->buildChromeWebStoreScript(*m_state), kWKInjectAtDocumentEnd, true);
+
+    // 6. Native WebKit Video Playback bridge (YouTube H.264+AAC remux + HTML5 MP4 recovery, all frames)
+    if (uint16_t mPort = mediaPort()) {
+        addScript(buildVideoPlaybackScript(mPort), kWKInjectAtDocumentEnd, false);
+    }
 }
 
 void WebKitEngine::onScriptMessage(WKScriptMessageRef message, WKCompletionListenerRef reply, const void* context) {
@@ -482,6 +495,7 @@ WebKitTab::WebKitTab(
     navClient.didFinishNavigation = didFinishNavigation;
     navClient.didFailNavigation = didFailNavigation;
     navClient.didFailProvisionalNavigation = didFailProvisionalNavigation;
+    navClient.didFailProvisionalLoadInSubframe = didFailProvisionalLoadInSubframe;
     navClient.didReceiveAuthenticationChallenge = didReceiveAuthenticationChallenge;
     navClient.webProcessDidCrash = webProcessDidCrash;
     navClient.webProcessDidTerminate = webProcessDidTerminate;
@@ -973,6 +987,16 @@ void WebKitTab::decidePolicyForNavigationResponse(
     bool isMainFrame = frameInfo ? WKFrameInfoGetIsMainFrame(frameInfo) : true;
     if (frameInfo) WKRelease(frameInfo);
 
+    int32_t httpStatus = 0;
+    if (WKURLResponseRef urlResp = WKNavigationResponseCopyResponse(response)) {
+        httpStatus = WKURLResponseHTTPStatusCode(urlResp);
+        WKRelease(urlResp);
+    }
+    if (httpStatus == 204 || (!isMainFrame && httpStatus == 401)) {
+        WKFramePolicyListenerIgnore(listener);
+        return;
+    }
+
     if (WKNavigationResponseCanShowMIMEType(response)) {
         WKFramePolicyListenerUse(listener);
     } else if (isMainFrame) {
@@ -1026,13 +1050,19 @@ void WebKitTab::didFailProvisionalNavigation(
     tab.syncStateFromPage();
     if (!error) return;
     int code = WKErrorGetErrorCode(error);
-    if (code == -999 || code == kWKErrorCodeCancelled) return;
+    if (code == -999 || code == kWKErrorCodeCancelled ||
+        code == kWKErrorCodeCannotShowMIMEType ||
+        code == kWKErrorCodeFrameLoadInterruptedByPolicyChange ||
+        code == 204 || code == 401) {
+        return;
+    }
     WKStringRef descRef = WKErrorCopyLocalizedDescription(error);
     WKURLRef failUrlRef = WKErrorCopyFailingURL(error);
     std::wstring desc = wkStringToWide(descRef);
     std::wstring failUrl = wkUrlToWide(failUrlRef);
     if (descRef) WKRelease(descRef);
     if (failUrlRef) WKRelease(failUrlRef);
+    if (desc == L"No Content") return;
 
     DWORD netFlags = 0;
     bool hasInternet = (InternetGetConnectedState(&netFlags, 0) != FALSE);
@@ -1053,6 +1083,11 @@ void WebKitTab::didFailProvisionalNavigation(
     WKPageLoadHTMLString(tab.page(), wkHtml, wkUrl);
     WKRelease(wkHtml);
     WKRelease(wkUrl);
+}
+
+void WebKitTab::didFailProvisionalLoadInSubframe(
+    WKPageRef, WKNavigationRef, WKFrameInfoRef, WKErrorRef, WKTypeRef, const void*) {
+    // Subframe load failures (e.g. passive third-party auth iframes) must not replace main tab or raise modal dialogs
 }
 
 static bool verifyChainWithWindowsTrustStore(WKProtectionSpaceRef protectionSpace) {
