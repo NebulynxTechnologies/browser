@@ -18,6 +18,8 @@ class TabGridAdapter(
     private val tabs: List<TabRecord>,
     private var activeTabId: Long,
     private var palette: ThemePalette,
+    private var liquidGlass: Boolean = true,
+    private var cardHeightPx: Int = 0,
     private val onSelect: (TabRecord) -> Unit,
     private val onClose: (TabRecord) -> Unit
 ) : RecyclerView.Adapter<TabGridAdapter.VH>() {
@@ -32,9 +34,11 @@ class TabGridAdapter(
         val host: TextView = v.findViewById(R.id.tabCardHost)
     }
 
-    fun updateState(newActiveId: Long, newPalette: ThemePalette) {
+    fun updateState(newActiveId: Long, newPalette: ThemePalette, glass: Boolean = liquidGlass, heightPx: Int = cardHeightPx) {
         activeTabId = newActiveId
         palette = newPalette
+        liquidGlass = glass
+        cardHeightPx = heightPx
         notifyDataSetChanged()
     }
 
@@ -50,13 +54,21 @@ class TabGridAdapter(
         val isActive = tab.id == activeTabId
         val density = h.itemView.resources.displayMetrics.density
 
-        h.root.background = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = 18f * density
-            setColor(if (tab.isPrivate) Color.parseColor("#1B1528") else palette.surface)
-            val strokePx = ((if (isActive) 2.2f else 1.0f) * density).toInt()
-            val strokeCol = if (isActive) palette.accentColor else palette.border
-            setStroke(strokePx, strokeCol)
+        if (cardHeightPx > 0) {
+            h.root.layoutParams = h.root.layoutParams.apply { height = cardHeightPx }
+        }
+
+        h.root.background = if (tab.isPrivate) {
+            GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 18f * density
+                setColor(if (liquidGlass) Color.argb(195, 29, 21, 44) else Color.parseColor("#1B1528"))
+                setStroke(((if (isActive) 2.2f else 1.1f) * density).toInt(), if (isActive) palette.accentColor else Color.argb(95, 168, 85, 247))
+            }
+        } else {
+            LiquidGlass.cardDrawable(palette, liquidGlass, 18f, density, elevated = false).apply {
+                if (isActive) setStroke((2.2f * density).toInt(), palette.accentColor)
+            }
         }
 
         h.icon.setImageResource(if (palette.light) R.drawable.symbolic_light else R.drawable.symbolic_dark)

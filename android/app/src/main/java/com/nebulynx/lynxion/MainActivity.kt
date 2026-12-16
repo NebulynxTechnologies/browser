@@ -13,6 +13,7 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.transition.TransitionManager
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
@@ -20,19 +21,28 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.*
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.app.ActivityOptionsCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import androidx.window.layout.WindowInfoTracker
+import androidx.window.layout.WindowLayoutInfo
 import com.nebulynx.lynxion.model.*
 import com.nebulynx.lynxion.pages.LynxionPages
 import com.nebulynx.lynxion.storage.LynxionStorage
+import com.nebulynx.lynxion.ui.DeviceLayout
+import com.nebulynx.lynxion.ui.LiquidGlass
 import com.nebulynx.lynxion.ui.PopupsAndSheets
 import com.nebulynx.lynxion.ui.SuggestionsAdapter
 import com.nebulynx.lynxion.ui.TabGridAdapter
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import org.mozilla.geckoview.*
@@ -93,6 +103,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tabGridAdapter: TabGridAdapter
     private lateinit var suggestionsAdapter: SuggestionsAdapter
     private val ioExecutor = Executors.newSingleThreadExecutor()
+    private var latestLayoutInfo: WindowLayoutInfo? = null
 
     private val messageDelegate = object : WebExtension.MessageDelegate {
         override fun onMessage(
@@ -184,6 +195,18 @@ class MainActivity : AppCompatActivity() {
         setupLists()
         setupListeners()
         applyTheme()
+        applyResponsiveLayout()
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                WindowInfoTracker.getOrCreate(this@MainActivity)
+                    .windowLayoutInfo(this@MainActivity)
+                    .collect { info ->
+                        latestLayoutInfo = info
+                        applyResponsiveLayout()
+                    }
+            }
+        }
 
         val initialUrl = extractIntentUrl(intent)
         if (initialUrl != null) {
@@ -211,7 +234,53 @@ class MainActivity : AppCompatActivity() {
         }
         applyRuntimePreferences()
         applyTheme()
+        applyResponsiveLayout()
         updateToolbarState()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyTheme()
+        applyResponsiveLayout()
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        val ev = event ?: return super.onKeyDown(keyCode, event)
+        if (ev.isCtrlPressed) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_T -> { createNewTab("lynxion://newtab", isPrivate = false, select = true); return true }
+                KeyEvent.KEYCODE_N -> if (ev.isShiftPressed) { createNewTab("lynxion://newtab", isPrivate = true, select = true); return true }
+                KeyEvent.KEYCODE_W -> { closeTab(activeTabId); return true }
+                KeyEvent.KEYCODE_L -> { focusOmnibox(); return true }
+                KeyEvent.KEYCODE_K -> { openCommandPalette(); return true }
+                KeyEvent.KEYCODE_F -> { findInPageBar.visibility = View.VISIBLE; findInput.requestFocus(); return true }
+                KeyEvent.KEYCODE_R -> { activeTab()?.let { if (it.url.startsWith("lynxion://")) loadIntoTab(it, it.url) else it.session.reload() }; return true }
+                KeyEvent.KEYCODE_J -> { openNativeDownloads(); return true }
+                KeyEvent.KEYCODE_O -> if (ev.isShiftPressed) { openNativeBookmarks(); return true }
+                KeyEvent.KEYCODE_H -> { activeTab()?.let { loadIntoTab(it, "lynxion://history") }; return true }
+                KeyEvent.KEYCODE_COMMA -> { openNativeSettings("root"); return true }
+            }
+        }
+        if (ev.isAltPressed) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_D -> { focusOmnibox(); return true }
+                KeyEvent.KEYCODE_DPAD_LEFT -> { activeTab()?.session?.goBack(); return true }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> { activeTab()?.session?.goForward(); return true }
+            }
+        }
+        if (keyCode == KeyEvent.KEYCODE_F5) {
+            activeTab()?.let { if (it.url.startsWith("lynxion://")) loadIntoTab(it, it.url) else it.session.reload() }
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    private fun focusOmnibox() {
+        setTabGridVisible(false)
+        setDockCompact(false)
+        omniboxEdit.requestFocus()
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.showSoftInput(omniboxEdit, InputMethodManager.SHOW_IMPLICIT)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -272,7 +341,7 @@ class MainActivity : AppCompatActivity() {
     private fun setupEdgeToEdgeInsets() {
         val density = resources.displayMetrics.density
         ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { _, insets ->
-            val sys = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val sys = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
             val topH = sys.top
             val bottomPad = maxOf(sys.bottom, ime.bottom)
@@ -281,12 +350,13 @@ class MainActivity : AppCompatActivity() {
                 height = topH
             }
 
-            bottomBarHost.setPadding(0, 0, 0, bottomPad)
+            bottomBarHost.setPadding(sys.left, 0, sys.right, bottomPad)
+            bottomBarHost.gravity = Gravity.CENTER_HORIZONTAL
 
             tabGridHeader.setPadding(
-                (16 * density).toInt(),
+                (16 * density).toInt() + sys.left,
                 (10 * density).toInt(),
-                (14 * density).toInt(),
+                (14 * density).toInt() + sys.right,
                 (6 * density).toInt()
             )
             tabGridHeader.layoutParams = tabGridHeader.layoutParams.apply {
@@ -294,6 +364,37 @@ class MainActivity : AppCompatActivity() {
             }
 
             insets
+        }
+    }
+
+    private fun applyResponsiveLayout() {
+        val d = resources.displayMetrics.density
+        val dev = DeviceLayout.measure(this, latestLayoutInfo)
+        val maxW = dev.dockMaxWidthPx(d)
+        val dockTargetW = if (maxW == Int.MAX_VALUE) ViewGroup.LayoutParams.MATCH_PARENT else minOf(maxW, dev.widthPx - (24 * d).toInt())
+
+        floatingBottomDock.layoutParams = (floatingBottomDock.layoutParams as LinearLayout.LayoutParams).apply {
+            width = dockTargetW
+            gravity = Gravity.CENTER_HORIZONTAL
+            val vMargin = ((if (dev.isPhoneLandscape) 4f else 8f) * d).toInt()
+            topMargin = vMargin
+            bottomMargin = vMargin
+        }
+
+        val barMaxW = (620f * d).toInt()
+        (suggestionsList.layoutParams as? ConstraintLayout.LayoutParams)?.let { lp ->
+            lp.matchConstraintMaxWidth = barMaxW
+            suggestionsList.layoutParams = lp
+        }
+        (findInPageBar.layoutParams as? ConstraintLayout.LayoutParams)?.let { lp ->
+            lp.matchConstraintMaxWidth = barMaxW
+            findInPageBar.layoutParams = lp
+        }
+
+        val cols = dev.tabColumns(storage.settings.tabGridColumns)
+        (tabGridRecycler.layoutManager as? GridLayoutManager)?.spanCount = cols
+        if (::tabGridAdapter.isInitialized) {
+            tabGridAdapter.updateState(activeTabId, currentPalette(), storage.settings.liquidGlass, dev.tabCardHeightPx(d))
         }
     }
 
@@ -508,7 +609,7 @@ class MainActivity : AppCompatActivity() {
                     cmd == "commandPalette" -> openCommandPalette()
                     cmd == "mediaPlayer" -> openMediaPlayerForActiveTab()
                     cmd == "mediaDownloader" -> PopupsAndSheets.showMediaDownloaderSheet(
-                        this, currentPalette(), tab.url
+                        this, currentPalette(), tab.url, storage.settings.liquidGlass
                     ) { dlUrl -> startAndroidDownload(dlUrl) }
                     cmd == "share" -> {
                         val si = Intent(Intent.ACTION_SEND).apply {
@@ -530,6 +631,8 @@ class MainActivity : AppCompatActivity() {
                         tab.session.settings.userAgentMode = if (tab.desktopMode) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
                         tab.session.reload()
                     }
+                    cmd == "bookmarks" -> openNativeBookmarks()
+                    cmd == "downloads" -> openNativeDownloads()
                     cmd == "settings" -> openNativeSettings("root")
                     cmd.startsWith("url:") -> loadIntoTab(tab, cmd.removePrefix("url:"))
                 }
@@ -584,6 +687,32 @@ class MainActivity : AppCompatActivity() {
     private fun openNativeSettings(route: String) {
         val intent = Intent(this, SettingsActivity::class.java)
         intent.putExtra(SettingsActivity.EXTRA_ROUTE, route)
+        val opts = ActivityOptionsCompat.makeCustomAnimation(
+            this,
+            R.anim.page_enter_up,
+            R.anim.page_bg_pause
+        )
+        startActivity(intent, opts.toBundle())
+    }
+
+    private fun openNativeDownloads() {
+        val intent = Intent(this, DownloadsActivity::class.java)
+        val opts = ActivityOptionsCompat.makeCustomAnimation(
+            this,
+            R.anim.page_enter_up,
+            R.anim.page_bg_pause
+        )
+        startActivity(intent, opts.toBundle())
+    }
+
+    private fun openNativeBookmarks() {
+        val tab = activeTab()
+        val intent = Intent(this, BookmarksActivity::class.java).apply {
+            if (tab != null) {
+                putExtra(BookmarksActivity.EXTRA_CURRENT_TITLE, tab.title)
+                putExtra(BookmarksActivity.EXTRA_CURRENT_URL, tab.url)
+            }
+        }
         val opts = ActivityOptionsCompat.makeCustomAnimation(
             this,
             R.anim.page_enter_up,
@@ -807,6 +936,8 @@ class MainActivity : AppCompatActivity() {
             low.startsWith("lynxion://profiles") -> { openNativeSettings("profiles"); return }
             low.startsWith("lynxion://passwords") -> { openNativeSettings("passwords"); return }
             low.startsWith("lynxion://addresses") -> { openNativeSettings("addresses"); return }
+            low.startsWith("lynxion://bookmarks") -> { openNativeBookmarks(); return }
+            low.startsWith("lynxion://downloads") -> { openNativeDownloads(); return }
             low.startsWith("lynxion://about") -> { openNativeSettings("about"); return }
         }
 
@@ -858,6 +989,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun setTabGridVisible(visible: Boolean) {
         tabGridOpen = visible
+        val dev = DeviceLayout.measure(this, latestLayoutInfo)
+        val cols = dev.tabColumns(storage.settings.tabGridColumns)
+        val d = resources.displayMetrics.density
         if (visible) {
             setDockCompact(false)
             val active = activeTab()
@@ -865,16 +999,20 @@ class MainActivity : AppCompatActivity() {
                 geckoView.capturePixels().accept({ bmp ->
                     if (bmp != null) {
                         active.thumbnail = bmp
-                        runOnUiThread { tabGridAdapter.updateState(activeTabId, currentPalette()) }
+                        runOnUiThread {
+                            tabGridAdapter.updateState(activeTabId, currentPalette(), storage.settings.liquidGlass, dev.tabCardHeightPx(d))
+                        }
                     }
                 }, {})
             }
-            (tabGridRecycler.layoutManager as? GridLayoutManager)?.spanCount = storage.settings.tabGridColumns
-            tabGridAdapter.updateState(activeTabId, currentPalette())
+            (tabGridRecycler.layoutManager as? GridLayoutManager)?.spanCount = cols
+            tabGridAdapter.updateState(activeTabId, currentPalette(), storage.settings.liquidGlass, dev.tabCardHeightPx(d))
+            LiquidGlass.applyBackdropBlur(geckoView, storage.settings.liquidGlass, 18f)
             tabGridOverlay.alpha = 0f
             tabGridOverlay.visibility = View.VISIBLE
             tabGridOverlay.animate().alpha(1f).setDuration(170).start()
         } else {
+            LiquidGlass.applyBackdropBlur(geckoView, false)
             tabGridOverlay.animate().alpha(0f).setDuration(140).withEndAction {
                 tabGridOverlay.visibility = View.GONE
             }.start()
@@ -910,74 +1048,57 @@ class MainActivity : AppCompatActivity() {
 
     private fun applyDockGlassStyle(pal: ThemePalette) {
         val d = resources.displayMetrics.density
-        val dark = !pal.light
+        val glass = storage.settings.liquidGlass
 
-        val outerBg = if (isDockCompact) Color.TRANSPARENT
-        else if (dark) Color.argb(175, 22, 22, 26)
-        else Color.argb(205, 244, 244, 248)
-
-        val outerStroke = if (isDockCompact) Color.TRANSPARENT
-        else if (dark) Color.argb(55, 255, 255, 255)
-        else Color.argb(38, 0, 0, 0)
-
-        floatingBottomDock.background = GradientDrawable().apply {
-            cornerRadius = 999f
-            setColor(outerBg)
-            if (outerStroke != Color.TRANSPARENT) setStroke((1f * d).toInt(), outerStroke)
-        }
-
-        val innerBg = if (isDockCompact) {
-            if (dark) Color.argb(150, 26, 26, 30) else Color.argb(190, 255, 255, 255)
+        floatingBottomDock.background = if (isDockCompact) {
+            GradientDrawable().apply { setColor(Color.TRANSPARENT) }
         } else {
-            if (dark) Color.argb(215, 34, 34, 38) else Color.argb(235, 255, 255, 255)
-        }
-        val innerBorder = if (dark) Color.argb(72, 255, 255, 255) else Color.argb(46, 0, 0, 0)
-
-        omniboxPill.background = GradientDrawable().apply {
-            cornerRadius = 999f
-            setColor(innerBg)
-            setStroke((1f * d).toInt(), innerBorder)
+            LiquidGlass.cardDrawable(pal, glass, 999f, d, elevated = false)
         }
 
-        val circleBg = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(innerBg)
-            setStroke((1f * d).toInt(), innerBorder)
-        }
-        btnTabGridWrap.background = circleBg
-        btnMenuWrap.background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(innerBg)
-            setStroke((1f * d).toInt(), innerBorder)
-        }
+        omniboxPill.background = LiquidGlass.pillDrawable(pal, glass, d, compact = isDockCompact, oval = false)
+        btnTabGridWrap.background = LiquidGlass.pillDrawable(pal, glass, d, compact = isDockCompact, oval = true)
+        btnMenuWrap.background = LiquidGlass.pillDrawable(pal, glass, d, compact = isDockCompact, oval = true)
     }
 
     private fun applyTheme() {
         val pal = currentPalette()
+        val glass = storage.settings.liquidGlass
         val d = resources.displayMetrics.density
+        val dev = DeviceLayout.measure(this, latestLayoutInfo)
 
         WindowCompat.getInsetsController(window, rootContainer).apply {
             isAppearanceLightStatusBars = pal.light
             isAppearanceLightNavigationBars = pal.light
         }
         rootContainer.setBackgroundColor(pal.bgPrimary)
-        statusBarScrim.setBackgroundColor(pal.bgPrimary)
-        bottomBarHost.setBackgroundColor(pal.bgPrimary)
-        bottomBarDivider.setBackgroundColor(pal.border)
-        tabGridOverlay.setBackgroundColor(pal.bgPrimary)
+        statusBarScrim.setBackgroundColor(
+            if (glass) {
+                if (pal.light) Color.argb(215, 240, 243, 250) else Color.argb(215, 16, 17, 22)
+            } else pal.bgPrimary
+        )
+        bottomBarHost.setBackgroundColor(
+            if (glass) {
+                if (pal.light) Color.argb(215, 240, 243, 250) else Color.argb(215, 16, 17, 22)
+            } else pal.bgPrimary
+        )
+        bottomBarDivider.setBackgroundColor(
+            if (glass) (if (pal.light) Color.argb(40, 0, 0, 0) else Color.argb(46, 255, 255, 255))
+            else pal.border
+        )
+        tabGridOverlay.background = if (glass) {
+            GradientDrawable().apply {
+                setColor(if (pal.light) Color.argb(205, 240, 244, 252) else Color.argb(196, 14, 15, 20))
+            }
+        } else {
+            GradientDrawable().apply { setColor(pal.bgPrimary) }
+        }
         tabGridTitle.setTextColor(pal.textPrimary)
         tabGridLogo.setImageResource(if (pal.light) R.drawable.symbolic_light else R.drawable.symbolic_dark)
 
         btnNewPrivateTab.setTextColor(pal.textPrimary)
-        btnNewPrivateTab.background = GradientDrawable().apply {
-            cornerRadius = 999f
-            setColor(pal.surfaceElevated)
-            setStroke((1 * d).toInt(), pal.border)
-        }
-        btnNewTabGrid.background = GradientDrawable().apply {
-            cornerRadius = 999f
-            setColor(pal.accentColor)
-        }
+        btnNewPrivateTab.background = LiquidGlass.pillDrawable(pal, glass, d, compact = false, oval = false)
+        btnNewTabGrid.background = LiquidGlass.accentPillDrawable(pal, glass, d)
         btnCloseGrid.setTextColor(pal.textMuted)
 
         applyDockGlassStyle(pal)
@@ -990,17 +1111,8 @@ class MainActivity : AppCompatActivity() {
         btnTabGridIcon.setColorFilter(iconTint)
         btnMenuIcon.setColorFilter(iconTint)
 
-        val sheetBg = if (pal.light) Color.argb(242, 255, 255, 255) else Color.argb(240, 26, 26, 30)
-        suggestionsList.background = GradientDrawable().apply {
-            cornerRadius = 20f * d
-            setColor(sheetBg)
-            setStroke((1 * d).toInt(), pal.border)
-        }
-        findInPageBar.background = GradientDrawable().apply {
-            cornerRadius = 999f
-            setColor(sheetBg)
-            setStroke((1 * d).toInt(), pal.border)
-        }
+        suggestionsList.background = LiquidGlass.cardDrawable(pal, glass, 20f, d, elevated = true)
+        findInPageBar.background = LiquidGlass.pillDrawable(pal, glass, d, compact = false, oval = false)
         findInput.setTextColor(pal.textPrimary)
         findInput.setHintTextColor(pal.textMuted)
         findPrevBtn.setTextColor(pal.textPrimary)
@@ -1008,7 +1120,7 @@ class MainActivity : AppCompatActivity() {
         findCloseBtn.setTextColor(pal.textMuted)
 
         if (::tabGridAdapter.isInitialized) {
-            tabGridAdapter.updateState(activeTabId, pal)
+            tabGridAdapter.updateState(activeTabId, pal, glass, dev.tabCardHeightPx(d))
         }
     }
 
@@ -1112,6 +1224,8 @@ class MainActivity : AppCompatActivity() {
                         GeckoSession.Loader().uri("javascript:void(window.__lynxionToggleReaderView&&window.__lynxionToggleReaderView())")
                     )
                     "mediaPlayer" -> openMediaPlayerForActiveTab()
+                    "bookmarks" -> openNativeBookmarks()
+                    "downloads" -> openNativeDownloads()
                     "settings" -> openNativeSettings("root")
                 }
             }
@@ -1124,6 +1238,7 @@ class MainActivity : AppCompatActivity() {
             context = this,
             palette = currentPalette(),
             pageTitle = tab?.title ?: "Lynxion Media Player",
+            liquidGlass = storage.settings.liquidGlass,
             onPageMediaCmd = { action -> dispatchMediaActionToActiveTab(action) }
         )
     }

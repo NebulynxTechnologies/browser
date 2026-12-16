@@ -77,8 +77,7 @@ object PopupsAndSheets {
         val d = Dialog(context)
         val density = context.resources.displayMetrics.density
         val pad = (18 * density).toInt()
-        val glassBg = if (palette.light) Color.argb(242, 255, 255, 255) else Color.argb(238, 26, 26, 30)
-        val borderCol = if (palette.light) Color.argb(45, 0, 0, 0) else Color.argb(45, 255, 255, 255)
+        val glass = storage.settings.liquidGlass
 
         val cleanHost = host.trim().lowercase()
         val isSiteHost = cleanHost.isNotEmpty() && cleanHost != "lynxion"
@@ -88,11 +87,7 @@ object PopupsAndSheets {
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad, pad, pad)
-            background = GradientDrawable().apply {
-                cornerRadius = 24f * density
-                setColor(glassBg)
-                setStroke((1 * density).toInt(), borderCol)
-            }
+            background = LiquidGlass.cardDrawable(palette, glass, 24f, density, elevated = true)
         }
 
         val statusTv = TextView(context).apply {
@@ -161,10 +156,7 @@ object PopupsAndSheets {
             gravity = Gravity.CENTER
             setTextColor(palette.textPrimary)
             setPadding((16 * density).toInt(), (11 * density).toInt(), (16 * density).toInt(), (11 * density).toInt())
-            background = GradientDrawable().apply {
-                cornerRadius = 999f
-                setColor(palette.surfaceElevated)
-            }
+            background = LiquidGlass.pillDrawable(palette, glass, density, compact = false, oval = false)
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 marginEnd = (8 * density).toInt()
             }
@@ -176,10 +168,7 @@ object PopupsAndSheets {
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
             setPadding(0, (11 * density).toInt(), 0, (11 * density).toInt())
-            background = GradientDrawable().apply {
-                cornerRadius = 999f
-                setColor(palette.accentColor)
-            }
+            background = LiquidGlass.accentPillDrawable(palette, glass, density)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener { d.dismiss(); onOpenFullShields() }
         }
@@ -193,8 +182,8 @@ object PopupsAndSheets {
             setWindowAnimations(R.style.LynxionSheetAnim)
             setGravity(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
             attributes = attributes.apply {
-                width = (context.resources.displayMetrics.widthPixels * 0.92).toInt()
-                y = (90 * density).toInt()
+                width = minOf((context.resources.displayMetrics.widthPixels * 0.92).toInt(), (440 * density).toInt())
+                y = (86 * density).toInt()
             }
         }
         d.show()
@@ -211,17 +200,12 @@ object PopupsAndSheets {
         val d = Dialog(context)
         val density = context.resources.displayMetrics.density
         val pad = (14 * density).toInt()
-        val glassBg = if (palette.light) Color.argb(242, 255, 255, 255) else Color.argb(240, 26, 26, 30)
-        val borderCol = if (palette.light) Color.argb(45, 0, 0, 0) else Color.argb(45, 255, 255, 255)
+        val glass = storage.settings.liquidGlass
 
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad, pad, pad)
-            background = GradientDrawable().apply {
-                cornerRadius = 24f * density
-                setColor(glassBg)
-                setStroke((1 * density).toInt(), borderCol)
-            }
+            background = LiquidGlass.cardDrawable(palette, glass, 24f, density, elevated = true)
         }
 
         // Top quick-action pill bar (Back, Forward, Reload, Bookmark, New Tab)
@@ -297,9 +281,9 @@ object PopupsAndSheets {
         addItem("Find in Page", null, "findInPage")
         addItem("Desktop Site", if (tab.desktopMode) "ON" else "OFF", "toggleDesktop")
         addItem("Share Page", null, "share")
-        addItem("Bookmarks", "${storage.bookmarks.size}", "url:lynxion://bookmarks")
+        addItem("Bookmarks", "${storage.bookmarks.size}", "bookmarks")
         addItem("History", "${storage.history.size}", "url:lynxion://history")
-        addItem("Downloads", "${storage.downloads.size}", "url:lynxion://downloads")
+        addItem("Downloads", "${storage.downloads.size}", "downloads")
         addItem("Settings", null, "settings")
 
         scroll.addView(list)
@@ -349,9 +333,9 @@ object PopupsAndSheets {
         entries.add(CmdItem("Page: Settings", "lynxion://settings", "Internal") { onCommand("settings") })
         entries.add(CmdItem("Page: Shields & Adblock", "lynxion://shields", "Internal") { onNavigate("lynxion://shields") })
         entries.add(CmdItem("Page: Experiments", "lynxion://experiments", "Internal") { onNavigate("lynxion://experiments") })
-        entries.add(CmdItem("Page: Bookmarks", "lynxion://bookmarks", "Internal") { onNavigate("lynxion://bookmarks") })
+        entries.add(CmdItem("Bookmarks", "Open native Bookmarks UI", "${storage.bookmarks.size}") { onCommand("bookmarks") })
         entries.add(CmdItem("Page: History", "lynxion://history", "Internal") { onNavigate("lynxion://history") })
-        entries.add(CmdItem("Page: Downloads", "lynxion://downloads", "Internal") { onNavigate("lynxion://downloads") })
+        entries.add(CmdItem("Downloads", "Open native Downloads UI", "${storage.downloads.size}") { onCommand("downloads") })
         storage.bookmarks.take(15).forEach { b ->
             entries.add(CmdItem("★ ${b.title}", b.url, "Bookmark") { onNavigate(b.url) })
         }
@@ -364,11 +348,7 @@ object PopupsAndSheets {
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad, pad, pad)
-            background = GradientDrawable().apply {
-                cornerRadius = 24f * density
-                setColor(glassBg)
-                setStroke((1 * density).toInt(), palette.border)
-            }
+            background = LiquidGlass.cardDrawable(palette, storage.settings.liquidGlass, 24f, density, elevated = true)
         }
 
         val search = EditText(context).apply {
@@ -461,7 +441,7 @@ object PopupsAndSheets {
             setWindowAnimations(R.style.LynxionSheetAnim)
             setGravity(Gravity.CENTER)
             attributes = attributes.apply {
-                width = (context.resources.displayMetrics.widthPixels * 0.92).toInt()
+                width = minOf((context.resources.displayMetrics.widthPixels * 0.92).toInt(), (540 * density).toInt())
                 flags = flags or WindowManager.LayoutParams.FLAG_DIM_BEHIND
                 dimAmount = 0.45f
             }
@@ -473,12 +453,12 @@ object PopupsAndSheets {
         context: Context,
         palette: ThemePalette,
         pageTitle: String,
+        liquidGlass: Boolean = true,
         onPageMediaCmd: (String) -> Unit
     ) {
         val d = Dialog(context)
         val density = context.resources.displayMetrics.density
         val pad = (18 * density).toInt()
-        val glassBg = if (palette.light) Color.argb(244, 255, 255, 255) else Color.argb(242, 26, 26, 30)
 
         var streamPlayer: MediaPlayer? = null
         d.setOnDismissListener {
@@ -488,11 +468,7 @@ object PopupsAndSheets {
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad, pad, pad)
-            background = GradientDrawable().apply {
-                cornerRadius = 24f * density
-                setColor(glassBg)
-                setStroke((1 * density).toInt(), palette.border)
-            }
+            background = LiquidGlass.cardDrawable(palette, liquidGlass, 24f, density, elevated = true)
         }
 
         val titleTv = TextView(context).apply {
@@ -600,8 +576,8 @@ object PopupsAndSheets {
             setWindowAnimations(R.style.LynxionSheetAnim)
             setGravity(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
             attributes = attributes.apply {
-                width = (context.resources.displayMetrics.widthPixels * 0.92).toInt()
-                y = (90 * density).toInt()
+                width = minOf((context.resources.displayMetrics.widthPixels * 0.92).toInt(), (440 * density).toInt())
+                y = (86 * density).toInt()
             }
         }
         d.show()
@@ -611,21 +587,17 @@ object PopupsAndSheets {
         context: Context,
         palette: ThemePalette,
         currentPageUrl: String,
+        liquidGlass: Boolean = true,
         onDownloadUrl: (String) -> Unit
     ) {
         val d = Dialog(context)
         val density = context.resources.displayMetrics.density
         val pad = (18 * density).toInt()
-        val glassBg = if (palette.light) Color.argb(244, 255, 255, 255) else Color.argb(242, 26, 26, 30)
 
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad, pad, pad)
-            background = GradientDrawable().apply {
-                cornerRadius = 24f * density
-                setColor(glassBg)
-                setStroke((1 * density).toInt(), palette.border)
-            }
+            background = LiquidGlass.cardDrawable(palette, liquidGlass, 24f, density, elevated = true)
         }
 
         card.addView(TextView(context).apply {
@@ -686,8 +658,8 @@ object PopupsAndSheets {
             setWindowAnimations(R.style.LynxionSheetAnim)
             setGravity(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
             attributes = attributes.apply {
-                width = (context.resources.displayMetrics.widthPixels * 0.92).toInt()
-                y = (90 * density).toInt()
+                width = minOf((context.resources.displayMetrics.widthPixels * 0.92).toInt(), (440 * density).toInt())
+                y = (86 * density).toInt()
             }
         }
         d.show()

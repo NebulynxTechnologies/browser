@@ -17,6 +17,7 @@ data class LynxionSettings(
     var loadsImages: Boolean = true,
 
     // Performance, Languages & Accessibility
+    var liquidGlass: Boolean = true,
     var backgroundTabThrottling: Boolean = true,
     var dnsPrefetch: Boolean = false,
     var preferredLanguage: String = "en-US",

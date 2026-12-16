@@ -136,6 +136,7 @@ class LynxionStorage(private val context: Context) {
                 settings.defaultPageZoom = o.optDouble("defaultPageZoom", settings.defaultPageZoom)
                 settings.smoothScrolling = o.optBoolean("smoothScrolling", settings.smoothScrolling)
                 settings.loadsImages = o.optBoolean("loadsImages", settings.loadsImages)
+                settings.liquidGlass = o.optBoolean("liquidGlass", settings.liquidGlass)
                 settings.backgroundTabThrottling = o.optBoolean("backgroundTabThrottling", settings.backgroundTabThrottling)
                 settings.dnsPrefetch = o.optBoolean("dnsPrefetch", settings.dnsPrefetch)
                 settings.preferredLanguage = o.optString("preferredLanguage", settings.preferredLanguage)
@@ -234,6 +235,7 @@ class LynxionStorage(private val context: Context) {
             put("defaultPageZoom", settings.defaultPageZoom)
             put("smoothScrolling", settings.smoothScrolling)
             put("loadsImages", settings.loadsImages)
+            put("liquidGlass", settings.liquidGlass)
             put("backgroundTabThrottling", settings.backgroundTabThrottling)
             put("dnsPrefetch", settings.dnsPrefetch)
             put("preferredLanguage", settings.preferredLanguage)
@@ -295,6 +297,7 @@ class LynxionStorage(private val context: Context) {
                 "defaultPageZoom" -> settings.defaultPageZoom = patch.optDouble(k, settings.defaultPageZoom)
                 "smoothScrolling" -> settings.smoothScrolling = patch.optBoolean(k, settings.smoothScrolling)
                 "loadsImages" -> settings.loadsImages = patch.optBoolean(k, settings.loadsImages)
+                "liquidGlass" -> settings.liquidGlass = patch.optBoolean(k, settings.liquidGlass)
                 "backgroundTabThrottling" -> settings.backgroundTabThrottling = patch.optBoolean(k, settings.backgroundTabThrottling)
                 "dnsPrefetch" -> settings.dnsPrefetch = patch.optBoolean(k, settings.dnsPrefetch)
                 "preferredLanguage" -> settings.preferredLanguage = patch.optString(k, settings.preferredLanguage)
@@ -608,9 +611,7 @@ class LynxionStorage(private val context: Context) {
             low.startsWith("lynxion://experiments") -> "Experiments"
             low.startsWith("lynxion://shields") -> "Shields"
             low.startsWith("lynxion://profiles") -> "Profiles"
-            low.startsWith("lynxion://bookmarks") -> "Bookmarks"
             low.startsWith("lynxion://history") -> "History"
-            low.startsWith("lynxion://downloads") -> "Downloads"
             low.startsWith("lynxion://passwords") -> "Passwords"
             low.startsWith("lynxion://addresses") -> "Addresses"
             low.startsWith("lynxion://extensions") -> "Extensions"

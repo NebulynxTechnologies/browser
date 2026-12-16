@@ -31,9 +31,7 @@ object LynxionPages {
             low.startsWith("lynxion://experiments") -> "experiments"
             low.startsWith("lynxion://shields") -> "shields"
             low.startsWith("lynxion://profiles") -> "profiles"
-            low.startsWith("lynxion://bookmarks") -> "bookmarks"
             low.startsWith("lynxion://history") -> "history"
-            low.startsWith("lynxion://downloads") -> "downloads"
             low.startsWith("lynxion://passwords") -> "passwords"
             low.startsWith("lynxion://addresses") -> "addresses"
             low.startsWith("lynxion://extensions") -> "extensions"
@@ -116,6 +114,7 @@ input.field, select.field, textarea.field { width: 100%; background: var(--elev)
 .cust-sheet.open { display:block; }
 .cust-sw { width:26px; height:26px; border-radius:50%; border:2px solid transparent; cursor:pointer; }
 .cust-sw.active { border-color:var(--text); transform:scale(1.1); }
+${if (s.liquidGlass) ".card, .ntp-search, .tile, .ntp-media, .cust-sheet, .pill-btn { background: color-mix(in srgb, var(--surface) 74%, transparent) !important; backdrop-filter: blur(22px) saturate(160%); -webkit-backdrop-filter: blur(22px) saturate(160%); border-color: rgba(255,255,255,0.22) !important; box-shadow: 0 10px 30px rgba(0,0,0,0.20), inset 0 1px 0 rgba(255,255,255,0.25); }" else ""}
 </style>
 </head>
 <body>
@@ -308,17 +307,9 @@ function render() {
     body += `<div class="sec-label">Profiles</div><div class="card">` +
       STATE.profiles.map(p => `<div class="row"><div><div class="row-title">${'$'}{p.name}</div><div class="row-desc">${'$'}{p.id === STATE.profile.id ? 'Active profile' : 'Tap Switch to activate'}</div></div><button class="pill-btn" onclick="ipc({type:'switchProfile',id:'${'$'}{p.id}'}).then(()=>go('lynxion://profiles'))">${'$'}{p.id===STATE.profile.id?'Active':'Switch'}</button></div>`).join("") +
       `<div class="row" style="display:block;"><div class="row-title">Create New Profile</div><input id="newProfName" class="field" placeholder="Profile name..." /><div style="margin-top:8px;"><button class="pill-primary" onclick="const n=document.getElementById('newProfName').value.trim(); if(n) ipc({type:'createProfile',name:n}).then(()=>go('lynxion://profiles'))">Create Profile</button></div></div></div>`;
-  } else if (ROUTE === "bookmarks") {
-    body += `<div class="sec-label">Bookmarks (${'$'}{STATE.bookmarks.length})</div><div class="card">` +
-      (STATE.bookmarks.length ? STATE.bookmarks.map(b => `<div class="row"><div style="flex:1;min-width:0;" onclick="go('${'$'}{b.url.replace(/'/g,"\\'")}')"><div class="row-title">${'$'}{b.title}</div><div class="row-desc">${'$'}{b.url}</div></div><button class="pill-btn" onclick="ipc({type:'removeBookmark',url:'${'$'}{b.url.replace(/'/g,"\\'")}' }).then(()=>go('lynxion://bookmarks'))">Delete</button></div>`).join("") : `<div class="row"><div class="row-desc">No bookmarks yet. Tap ☆ inside the menu to bookmark a page.</div></div>`) +
-      `</div>`;
   } else if (ROUTE === "history") {
     body += `<div class="sec-label">History (${'$'}{STATE.history.length})</div><div style="margin-bottom:10px;"><button class="pill-btn" onclick="ipc({type:'clearHistory'}).then(()=>go('lynxion://history'))">Clear History</button></div><div class="card">` +
       (STATE.history.length ? STATE.history.map(h => `<div class="row" onclick="go('${'$'}{h.url.replace(/'/g,"\\'")}')"><div><div class="row-title">${'$'}{h.title}</div><div class="row-desc">${'$'}{h.url}</div></div><span>&#8594;</span></div>`).join("") : `<div class="row"><div class="row-desc">No history recorded yet.</div></div>`) +
-      `</div>`;
-  } else if (ROUTE === "downloads") {
-    body += `<div class="sec-label">Downloads (${'$'}{STATE.downloads.length})</div><div style="margin-bottom:10px;"><button class="pill-btn" onclick="ipc({type:'clearDownloads'}).then(()=>go('lynxion://downloads'))">Clear List</button></div><div class="card">` +
-      (STATE.downloads.length ? STATE.downloads.map(d => `<div class="row"><div><div class="row-title">${'$'}{d.filename}</div><div class="row-desc">${'$'}{d.url}</div></div><span class="badge">${'$'}{d.status}</span></div>`).join("") : `<div class="row"><div class="row-desc">No downloads yet.</div></div>`) +
       `</div>`;
   } else if (ROUTE === "passwords") {
     body += `<div class="sec-label">Saved Passwords (Keystore AES-GCM)</div><div class="card">` +
@@ -419,6 +410,7 @@ p { color:$muted; font-size:13.5px; margin-bottom:22px; }
             put("showHomeButton", s.showHomeButton)
             put("searchEngine", s.searchEngine)
             put("showNtpShortcuts", s.showNtpShortcuts)
+            put("liquidGlass", s.liquidGlass)
             put("showNtpMediaPlayer", s.showNtpMediaPlayer)
             put("saveCookiesAndData", s.saveCookiesAndData)
             put("clearOnExit", s.clearOnExit)
