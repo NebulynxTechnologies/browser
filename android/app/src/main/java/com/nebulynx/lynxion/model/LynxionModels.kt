@@ -9,6 +9,7 @@ data class LynxionSettings(
     var accentColor: String = "blue",          // "blue", "violet", "emerald", "amber", "rose"
     var accentTint: Boolean = false,
     var showHomeButton: Boolean = false,
+    var compactDockOnScroll: Boolean = true,
     var searchEngine: String = "DuckDuckGo",
     var restoreSessionOnStartup: Boolean = false,
     var defaultPageZoom: Double = 1.0,

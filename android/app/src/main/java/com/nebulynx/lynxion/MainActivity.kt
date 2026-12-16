@@ -11,13 +11,18 @@ import android.os.Bundle
 import android.os.Environment
 import android.text.Editable
 import android.text.TextWatcher
+import android.transition.TransitionManager
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.*
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -44,10 +49,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var storage: LynxionStorage
     private lateinit var runtime: GeckoRuntime
 
-    private lateinit var rootContainer: View
+    private lateinit var rootContainer: ViewGroup
     private lateinit var pageProgress: ProgressBar
     private lateinit var geckoView: GeckoView
     private lateinit var tabGridOverlay: LinearLayout
+    private lateinit var tabGridHeader: LinearLayout
     private lateinit var tabGridLogo: ImageView
     private lateinit var tabGridTitle: TextView
     private lateinit var btnNewPrivateTab: TextView
@@ -62,24 +68,23 @@ class MainActivity : AppCompatActivity() {
     private lateinit var findNextBtn: TextView
     private lateinit var findCloseBtn: TextView
 
-    private lateinit var bottomChrome: LinearLayout
+    private lateinit var floatingBottomDock: LinearLayout
     private lateinit var omniboxPill: LinearLayout
-    private lateinit var omniboxBadge: TextView
+    private lateinit var btnShields: ImageView
     private lateinit var omniboxEdit: EditText
-    private lateinit var btnBookmarkStar: TextView
-    private lateinit var btnBack: TextView
-    private lateinit var btnForward: TextView
-    private lateinit var btnRefresh: TextView
-    private lateinit var btnHome: TextView
-    private lateinit var btnShields: TextView
-    private lateinit var btnMediaDl: TextView
-    private lateinit var btnTabGrid: TextView
-    private lateinit var btnMenu: TextView
+    private lateinit var btnTabGridWrap: FrameLayout
+    private lateinit var btnTabGridIcon: ImageView
+    private lateinit var btnMenuWrap: FrameLayout
+    private lateinit var btnMenuIcon: ImageView
 
     private val tabs = mutableListOf<TabRecord>()
     private var activeTabId: Long = 0L
     private var nextTabSeq: Long = 1L
     private var tabGridOpen = false
+    private var isDockCompact = false
+    private var lastScrollY = 0
+    private var systemBottomInset = 0
+    private var systemTopInset = 0
 
     private lateinit var tabGridAdapter: TabGridAdapter
     private lateinit var suggestionsAdapter: SuggestionsAdapter
@@ -129,54 +134,13 @@ class MainActivity : AppCompatActivity() {
                     }
                     GeckoResult.fromValue(JSONObject().put("ok", true))
                 }
-                "switchProfile" -> {
-                    val pid = json.optString("id")
-                    runOnUiThread {
-                        storage.switchProfile(pid)
-                        applyRuntimePreferences()
-                        applyTheme()
-                        updateToolbarState()
-                    }
-                    GeckoResult.fromValue(JSONObject().put("ok", true))
-                }
-                "createProfile" -> {
-                    val name = json.optString("name")
-                    runOnUiThread {
-                        storage.createProfile(name, "#8B5CF6")
-                        applyRuntimePreferences()
-                        applyTheme()
-                    }
-                    GeckoResult.fromValue(JSONObject().put("ok", true))
-                }
                 "clearHistory" -> {
                     runOnUiThread { storage.clearHistory() }
                     GeckoResult.fromValue(JSONObject().put("ok", true))
                 }
-                "deletePassword" -> {
-                    runOnUiThread { storage.deletePassword(json.optString("id")) }
-                    GeckoResult.fromValue(JSONObject().put("ok", true))
-                }
-                "saveAddress" -> {
-                    runOnUiThread {
-                        storage.saveAddress(
-                            json.optString("fullName"),
-                            json.optString("street"),
-                            json.optString("cityStateZip"),
-                            json.optString("phone"),
-                            json.optString("email")
-                        )
-                    }
-                    GeckoResult.fromValue(JSONObject().put("ok", true))
-                }
-                "deleteAddress" -> {
-                    runOnUiThread { storage.deleteAddress(json.optString("id")) }
-                    GeckoResult.fromValue(JSONObject().put("ok", true))
-                }
                 "checkForUpdates" -> {
                     val res = GeckoResult<Any>()
-                    ioExecutor.execute {
-                        res.complete(checkGitHubReleaseJson())
-                    }
+                    ioExecutor.execute { res.complete(checkGitHubReleaseJson()) }
                     res
                 }
                 else -> GeckoResult.fromValue(JSONObject())
@@ -186,10 +150,12 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(R.layout.activity_main)
 
         storage = LynxionStorage(applicationContext)
         bindViews()
+        setupEdgeToEdgeInsets()
         initGeckoRuntime()
         setupLists()
         setupListeners()
@@ -197,6 +163,14 @@ class MainActivity : AppCompatActivity() {
 
         val initialUrl = extractIntentUrl(intent) ?: "lynxion://newtab"
         createNewTab(initialUrl, isPrivate = false, select = true)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        storage = LynxionStorage(applicationContext)
+        applyRuntimePreferences()
+        applyTheme()
+        updateToolbarState()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -225,6 +199,7 @@ class MainActivity : AppCompatActivity() {
         pageProgress = findViewById(R.id.pageProgress)
         geckoView = findViewById(R.id.geckoView)
         tabGridOverlay = findViewById(R.id.tabGridOverlay)
+        tabGridHeader = findViewById(R.id.tabGridHeader)
         tabGridLogo = findViewById(R.id.tabGridLogo)
         tabGridTitle = findViewById(R.id.tabGridTitle)
         btnNewPrivateTab = findViewById(R.id.btnNewPrivateTab)
@@ -239,19 +214,44 @@ class MainActivity : AppCompatActivity() {
         findNextBtn = findViewById(R.id.findNextBtn)
         findCloseBtn = findViewById(R.id.findCloseBtn)
 
-        bottomChrome = findViewById(R.id.bottomChrome)
+        floatingBottomDock = findViewById(R.id.floatingBottomDock)
         omniboxPill = findViewById(R.id.omniboxPill)
-        omniboxBadge = findViewById(R.id.omniboxBadge)
-        omniboxEdit = findViewById(R.id.omniboxEdit)
-        btnBookmarkStar = findViewById(R.id.btnBookmarkStar)
-        btnBack = findViewById(R.id.btnBack)
-        btnForward = findViewById(R.id.btnForward)
-        btnRefresh = findViewById(R.id.btnRefresh)
-        btnHome = findViewById(R.id.btnHome)
         btnShields = findViewById(R.id.btnShields)
-        btnMediaDl = findViewById(R.id.btnMediaDl)
-        btnTabGrid = findViewById(R.id.btnTabGrid)
-        btnMenu = findViewById(R.id.btnMenu)
+        omniboxEdit = findViewById(R.id.omniboxEdit)
+        btnTabGridWrap = findViewById(R.id.btnTabGridWrap)
+        btnTabGridIcon = findViewById(R.id.btnTabGridIcon)
+        btnMenuWrap = findViewById(R.id.btnMenuWrap)
+        btnMenuIcon = findViewById(R.id.btnMenuIcon)
+    }
+
+    private fun setupEdgeToEdgeInsets() {
+        val density = resources.displayMetrics.density
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { _, insets ->
+            val sys = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            systemTopInset = sys.top
+            systemBottomInset = maxOf(sys.bottom, ime.bottom)
+
+            val dockLp = floatingBottomDock.layoutParams as ViewGroup.MarginLayoutParams
+            dockLp.bottomMargin = systemBottomInset + (12 * density).toInt()
+            floatingBottomDock.layoutParams = dockLp
+
+            tabGridHeader.setPadding(
+                (16 * density).toInt(),
+                systemTopInset + (8 * density).toInt(),
+                (14 * density).toInt(),
+                (6 * density).toInt()
+            )
+            tabGridHeader.layoutParams = tabGridHeader.layoutParams.apply {
+                height = ViewGroup.LayoutParams.WRAP_CONTENT
+            }
+
+            val progLp = pageProgress.layoutParams as ViewGroup.MarginLayoutParams
+            progLp.topMargin = systemTopInset
+            pageProgress.layoutParams = progLp
+
+            insets
+        }
     }
 
     private fun isLightTheme(): Boolean {
@@ -319,9 +319,7 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 }
-            }, { err ->
-                err?.printStackTrace()
-            })
+            }, { err -> err?.printStackTrace() })
         } else {
             builtInExtension?.setMessageDelegate(messageDelegate, "lynxionBridge")
         }
@@ -370,6 +368,7 @@ class MainActivity : AppCompatActivity() {
         omniboxEdit.setOnFocusChangeListener { _, hasFocus ->
             val tab = activeTab() ?: return@setOnFocusChangeListener
             if (hasFocus) {
+                setDockCompact(false)
                 omniboxEdit.gravity = Gravity.CENTER_VERTICAL or Gravity.START
                 val raw = if (tab.url == "lynxion://newtab") "" else tab.url
                 omniboxEdit.setText(raw)
@@ -385,9 +384,7 @@ class MainActivity : AppCompatActivity() {
         omniboxEdit.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                if (omniboxEdit.hasFocus()) {
-                    refreshSuggestions(s?.toString() ?: "")
-                }
+                if (omniboxEdit.hasFocus()) refreshSuggestions(s?.toString() ?: "")
             }
             override fun afterTextChanged(s: Editable?) {}
         })
@@ -403,22 +400,6 @@ class MainActivity : AppCompatActivity() {
             } else false
         }
 
-        btnBookmarkStar.setOnClickListener {
-            val tab = activeTab() ?: return@setOnClickListener
-            val added = storage.toggleBookmark(tab.title, tab.url)
-            btnBookmarkStar.text = if (added) "★" else "☆"
-            Toast.makeText(this, if (added) "Bookmarked" else "Bookmark removed", Toast.LENGTH_SHORT).show()
-        }
-
-        btnBack.setOnClickListener { activeTab()?.session?.goBack() }
-        btnForward.setOnClickListener { activeTab()?.session?.goForward() }
-        btnRefresh.setOnClickListener {
-            val tab = activeTab() ?: return@setOnClickListener
-            if (tab.url.startsWith("lynxion://")) loadIntoTab(tab, tab.url)
-            else tab.session.reload()
-        }
-        btnHome.setOnClickListener { activeTab()?.let { loadIntoTab(it, "lynxion://newtab") } }
-
         btnShields.setOnClickListener {
             val tab = activeTab() ?: return@setOnClickListener
             val host = if (tab.url.startsWith("http")) Uri.parse(tab.url).host ?: tab.url else "lynxion"
@@ -432,18 +413,11 @@ class MainActivity : AppCompatActivity() {
                     applyRuntimePreferences()
                     updateToolbarState()
                 },
-                onOpenFullShields = { loadIntoTab(tab, "lynxion://shields") }
+                onOpenFullShields = { openNativeSettings("shields") }
             )
         }
 
-        btnMediaDl.setOnClickListener {
-            val tab = activeTab() ?: return@setOnClickListener
-            Toast.makeText(this, "Checking media streams for ${tab.url}", Toast.LENGTH_SHORT).show()
-        }
-
-        btnTabGrid.setOnClickListener {
-            setTabGridVisible(!tabGridOpen)
-        }
+        btnTabGridWrap.setOnClickListener { setTabGridVisible(!tabGridOpen) }
 
         btnNewTabGrid.setOnClickListener {
             setTabGridVisible(false)
@@ -455,10 +429,27 @@ class MainActivity : AppCompatActivity() {
         }
         btnCloseGrid.setOnClickListener { setTabGridVisible(false) }
 
-        btnMenu.setOnClickListener {
+        btnMenuWrap.setOnClickListener {
             val tab = activeTab() ?: return@setOnClickListener
-            PopupsAndSheets.showHamburgerMenu(this, currentPalette(), tab, storage) { cmd ->
+            if (isDockCompact) setDockCompact(false)
+            PopupsAndSheets.showHamburgerMenu(
+                context = this,
+                palette = currentPalette(),
+                tab = tab,
+                storage = storage,
+                isBookmarked = storage.isBookmarked(tab.url)
+            ) { cmd ->
                 when {
+                    cmd == "back" -> tab.session.goBack()
+                    cmd == "forward" -> tab.session.goForward()
+                    cmd == "reload" -> {
+                        if (tab.url.startsWith("lynxion://")) loadIntoTab(tab, tab.url)
+                        else tab.session.reload()
+                    }
+                    cmd == "bookmark" -> {
+                        val added = storage.toggleBookmark(tab.title, tab.url)
+                        Toast.makeText(this, if (added) "Bookmarked" else "Bookmark removed", Toast.LENGTH_SHORT).show()
+                    }
                     cmd == "newTab" -> createNewTab("lynxion://newtab", isPrivate = false, select = true)
                     cmd == "newPrivateTab" -> createNewTab("lynxion://newtab", isPrivate = true, select = true)
                     cmd == "readerView" -> tab.session.load(
@@ -473,6 +464,7 @@ class MainActivity : AppCompatActivity() {
                         tab.session.settings.userAgentMode = if (tab.desktopMode) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
                         tab.session.reload()
                     }
+                    cmd == "settings" -> openNativeSettings("root")
                     cmd.startsWith("url:") -> loadIntoTab(tab, cmd.removePrefix("url:"))
                 }
             }
@@ -523,6 +515,12 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
+    private fun openNativeSettings(route: String) {
+        val intent = Intent(this, SettingsActivity::class.java)
+        intent.putExtra(SettingsActivity.EXTRA_ROUTE, route)
+        startActivity(intent)
+    }
+
     private fun refreshSuggestions(query: String) {
         val list = storage.omniboxSuggestions(query)
         if (list.isEmpty()) {
@@ -556,9 +554,7 @@ class MainActivity : AppCompatActivity() {
             session.webExtensionController.setMessageDelegate(ext, messageDelegate, "lynxionBridge")
         }
         tabs.add(tab)
-        if (select) {
-            switchToTab(tab.id)
-        }
+        if (select) switchToTab(tab.id)
         loadIntoTab(tab, initialUrl)
         updateToolbarState()
         return tab
@@ -566,24 +562,23 @@ class MainActivity : AppCompatActivity() {
 
     private fun wireSessionDelegates(tab: TabRecord) {
         tab.session.navigationDelegate = object : GeckoSession.NavigationDelegate {
-            override fun onLocationChange(session: GeckoSession, url: String?, perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>, hasUserGesture: Boolean) {
+            override fun onLocationChange(
+                session: GeckoSession,
+                url: String?,
+                perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>,
+                hasUserGesture: Boolean
+            ) {
                 val u = url ?: return
-                if (!u.startsWith("data:")) {
-                    tab.url = u
-                }
-                if (tab.id == activeTabId && !omniboxEdit.hasFocus()) {
-                    updateToolbarState()
-                }
+                if (!u.startsWith("data:")) tab.url = u
+                if (tab.id == activeTabId && !omniboxEdit.hasFocus()) updateToolbarState()
             }
 
             override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
                 tab.canGoBack = canGoBack
-                if (tab.id == activeTabId) updateToolbarState()
             }
 
             override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) {
                 tab.canGoForward = canGoForward
-                if (tab.id == activeTabId) updateToolbarState()
             }
 
             override fun onLoadRequest(session: GeckoSession, request: GeckoSession.NavigationDelegate.LoadRequest): GeckoResult<AllowOrDeny>? {
@@ -602,11 +597,8 @@ class MainActivity : AppCompatActivity() {
 
             override fun onLoadError(session: GeckoSession, uri: String?, error: WebRequestError): GeckoResult<String>? {
                 val html = LynxionPages.buildErrorHtml(
-                    this@MainActivity,
-                    isCrash = false,
-                    url = uri ?: tab.url,
-                    detail = "ERR_${error.code}",
-                    light = isLightTheme()
+                    this@MainActivity, isCrash = false, url = uri ?: tab.url,
+                    detail = "ERR_${error.code}", light = isLightTheme()
                 )
                 return GeckoResult.fromValue("data:text/html;charset=utf-8," + Uri.encode(html))
             }
@@ -620,6 +612,8 @@ class MainActivity : AppCompatActivity() {
         tab.session.progressDelegate = object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) {
                 tab.isLoading = true
+                lastScrollY = 0
+                setDockCompact(false)
                 if (!url.startsWith("data:")) {
                     tab.blockedCount = 0
                     tab.url = url
@@ -644,10 +638,7 @@ class MainActivity : AppCompatActivity() {
 
         tab.session.contentDelegate = object : GeckoSession.ContentDelegate {
             override fun onTitleChange(session: GeckoSession, title: String?) {
-                if (!title.isNullOrBlank()) {
-                    tab.title = title
-                    if (tab.id == activeTabId) updateToolbarState()
-                }
+                if (!title.isNullOrBlank()) tab.title = title
             }
 
             override fun onCrash(session: GeckoSession) {
@@ -665,11 +656,46 @@ class MainActivity : AppCompatActivity() {
                 startAndroidDownload(response.uri)
             }
         }
+
+        // Scroll-collapse floating glass dock between Image 1 (expanded) and Image 2 (compact)
+        tab.session.scrollDelegate = object : GeckoSession.ScrollDelegate {
+            override fun onScrollChanged(session: GeckoSession, scrollX: Int, scrollY: Int) {
+                if (tab.id != activeTabId || !storage.settings.compactDockOnScroll || omniboxEdit.hasFocus() || tabGridOpen) return
+                val dy = scrollY - lastScrollY
+                if (scrollY > 48 && dy > 16) {
+                    setDockCompact(true)
+                } else if (scrollY <= 24 || dy < -18) {
+                    setDockCompact(false)
+                }
+                lastScrollY = scrollY
+            }
+        }
+    }
+
+    private fun setDockCompact(compact: Boolean) {
+        if (isDockCompact == compact) return
+        isDockCompact = compact
+        TransitionManager.beginDelayedTransition(floatingBottomDock)
+        btnShields.visibility = if (compact) View.GONE else View.VISIBLE
+        btnTabGridWrap.visibility = if (compact) View.GONE else View.VISIBLE
+        applyDockGlassStyle(currentPalette())
     }
 
     private fun loadIntoTab(tab: TabRecord, targetUrl: String) {
+        val low = targetUrl.lowercase()
+        // Route mobile settings & sub-settings to native iOS SettingsActivity instead of HTML page
+        when {
+            low.startsWith("lynxion://settings") -> { openNativeSettings("root"); return }
+            low.startsWith("lynxion://experiments") -> { openNativeSettings("experiments"); return }
+            low.startsWith("lynxion://shields") -> { openNativeSettings("shields"); return }
+            low.startsWith("lynxion://profiles") -> { openNativeSettings("profiles"); return }
+            low.startsWith("lynxion://passwords") -> { openNativeSettings("passwords"); return }
+            low.startsWith("lynxion://addresses") -> { openNativeSettings("addresses"); return }
+            low.startsWith("lynxion://about") -> { openNativeSettings("about"); return }
+        }
+
         tab.url = targetUrl
-        if (targetUrl.startsWith("lynxion://", ignoreCase = true)) {
+        if (low.startsWith("lynxion://")) {
             tab.title = storage.formatOmniboxLabel(targetUrl).ifBlank { "New Tab" }
             val html = LynxionPages.buildPageHtml(this, targetUrl, storage, isLightTheme())
             tab.session.load(GeckoSession.Loader().data(html.toByteArray(Charsets.UTF_8), "text/html"))
@@ -683,6 +709,7 @@ class MainActivity : AppCompatActivity() {
         val tab = tabs.firstOrNull { it.id == id } ?: return
         activeTabId = id
         geckoView.setSession(tab.session)
+        setDockCompact(false)
         updateToolbarState()
     }
 
@@ -707,15 +734,13 @@ class MainActivity : AppCompatActivity() {
     private fun setTabGridVisible(visible: Boolean) {
         tabGridOpen = visible
         if (visible) {
-            // Capture active tab preview thumbnail before displaying Tab Grid
+            setDockCompact(false)
             val active = activeTab()
             if (active != null) {
                 geckoView.capturePixels().accept({ bmp ->
                     if (bmp != null) {
                         active.thumbnail = bmp
-                        runOnUiThread {
-                            tabGridAdapter.updateState(activeTabId, currentPalette())
-                        }
+                        runOnUiThread { tabGridAdapter.updateState(activeTabId, currentPalette()) }
                     }
                 }, {})
             }
@@ -733,33 +758,18 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateToolbarState() {
         val tab = activeTab() ?: return
-        val pal = currentPalette()
 
         if (!omniboxEdit.hasFocus()) {
             omniboxEdit.setText(storage.formatOmniboxLabel(tab.url))
         }
-        omniboxBadge.text = when {
-            tab.isPrivate -> "PRIVATE"
-            tab.url.startsWith("lynxion://") -> "LYNXION"
-            tab.url.startsWith("https://") -> "HTTPS"
-            else -> "HTTP"
-        }
-        omniboxBadge.setTextColor(
-            when {
-                tab.isPrivate -> Color.parseColor("#A855F7")
-                tab.url.startsWith("https://") || tab.url.startsWith("lynxion://") -> Color.parseColor("#34D399")
-                else -> Color.parseColor("#F59E0B")
-            }
-        )
 
-        btnBack.alpha = if (tab.canGoBack) 1.0f else 0.35f
-        btnForward.alpha = if (tab.canGoForward) 1.0f else 0.35f
-        btnHome.visibility = if (storage.settings.showHomeButton) View.VISIBLE else View.GONE
-        btnMediaDl.visibility = if (storage.settings.mediaDownloader) View.VISIBLE else View.GONE
-        btnBookmarkStar.text = if (storage.isBookmarked(tab.url)) "★" else "☆"
-        btnBookmarkStar.setTextColor(if (storage.isBookmarked(tab.url)) pal.accentColor else pal.textMuted)
-        btnShields.text = if (storage.settings.adblockEnabled) "Shield ${tab.blockedCount}" else "Paused"
-        btnTabGrid.text = tabs.size.toString()
+        val shieldCol = when {
+            tab.isPrivate -> Color.parseColor("#A855F7")
+            !storage.settings.adblockEnabled -> Color.parseColor("#71717A")
+            tab.url.startsWith("http://") -> Color.parseColor("#F59E0B")
+            else -> Color.parseColor("#22C55E")
+        }
+        btnShields.setColorFilter(shieldCol)
 
         if (tab.isLoading && tab.progress in 1..99) {
             pageProgress.visibility = View.VISIBLE
@@ -769,12 +779,58 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun applyDockGlassStyle(pal: ThemePalette) {
+        val d = resources.displayMetrics.density
+        val dark = !pal.light
+
+        val outerBg = if (isDockCompact) Color.TRANSPARENT
+        else if (dark) Color.argb(175, 22, 22, 26)
+        else Color.argb(205, 244, 244, 248)
+
+        val outerStroke = if (isDockCompact) Color.TRANSPARENT
+        else if (dark) Color.argb(55, 255, 255, 255)
+        else Color.argb(38, 0, 0, 0)
+
+        floatingBottomDock.background = GradientDrawable().apply {
+            cornerRadius = 999f
+            setColor(outerBg)
+            if (outerStroke != Color.TRANSPARENT) setStroke((1f * d).toInt(), outerStroke)
+        }
+
+        val innerBg = if (isDockCompact) {
+            if (dark) Color.argb(150, 26, 26, 30) else Color.argb(190, 255, 255, 255)
+        } else {
+            if (dark) Color.argb(215, 34, 34, 38) else Color.argb(235, 255, 255, 255)
+        }
+        val innerBorder = if (dark) Color.argb(72, 255, 255, 255) else Color.argb(46, 0, 0, 0)
+
+        omniboxPill.background = GradientDrawable().apply {
+            cornerRadius = 999f
+            setColor(innerBg)
+            setStroke((1f * d).toInt(), innerBorder)
+        }
+
+        val circleBg = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(innerBg)
+            setStroke((1f * d).toInt(), innerBorder)
+        }
+        btnTabGridWrap.background = circleBg
+        btnMenuWrap.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(innerBg)
+            setStroke((1f * d).toInt(), innerBorder)
+        }
+    }
+
     private fun applyTheme() {
         val pal = currentPalette()
-        val density = resources.displayMetrics.density
+        val d = resources.displayMetrics.density
 
-        window.statusBarColor = pal.bgPrimary
-        window.navigationBarColor = pal.bgPrimary
+        WindowCompat.getInsetsController(window, rootContainer).apply {
+            isAppearanceLightStatusBars = pal.light
+            isAppearanceLightNavigationBars = pal.light
+        }
         rootContainer.setBackgroundColor(pal.bgPrimary)
         tabGridOverlay.setBackgroundColor(pal.bgPrimary)
         tabGridTitle.setTextColor(pal.textPrimary)
@@ -784,7 +840,7 @@ class MainActivity : AppCompatActivity() {
         btnNewPrivateTab.background = GradientDrawable().apply {
             cornerRadius = 999f
             setColor(pal.surfaceElevated)
-            setStroke((1 * density).toInt(), pal.border)
+            setStroke((1 * d).toInt(), pal.border)
         }
         btnNewTabGrid.background = GradientDrawable().apply {
             cornerRadius = 999f
@@ -792,45 +848,31 @@ class MainActivity : AppCompatActivity() {
         }
         btnCloseGrid.setTextColor(pal.textMuted)
 
-        bottomChrome.setBackgroundColor(pal.surface)
-        omniboxPill.background = GradientDrawable().apply {
-            cornerRadius = 999f
-            setColor(pal.surfaceElevated)
-            setStroke((1 * density).toInt(), pal.border)
-        }
+        applyDockGlassStyle(pal)
         omniboxEdit.setTextColor(pal.textPrimary)
         omniboxEdit.setHintTextColor(pal.textMuted)
-        omniboxEdit.hint = "Search ${storage.settings.searchEngine} or insert a link"
+        omniboxEdit.hint = "Search ${storage.settings.searchEngine} or link"
 
+        val iconTint = if (pal.light) Color.parseColor("#16161A") else Color.WHITE
+        btnTabGridIcon.setColorFilter(iconTint)
+        btnMenuIcon.setColorFilter(iconTint)
+
+        val sheetBg = if (pal.light) Color.argb(242, 255, 255, 255) else Color.argb(240, 26, 26, 30)
         suggestionsList.background = GradientDrawable().apply {
-            cornerRadius = 18f * density
-            setColor(pal.surface)
-            setStroke((1 * density).toInt(), pal.border)
+            cornerRadius = 20f * d
+            setColor(sheetBg)
+            setStroke((1 * d).toInt(), pal.border)
         }
         findInPageBar.background = GradientDrawable().apply {
-            cornerRadius = 16f * density
-            setColor(pal.surface)
-            setStroke((1 * density).toInt(), pal.border)
+            cornerRadius = 999f
+            setColor(sheetBg)
+            setStroke((1 * d).toInt(), pal.border)
         }
         findInput.setTextColor(pal.textPrimary)
         findInput.setHintTextColor(pal.textMuted)
         findPrevBtn.setTextColor(pal.textPrimary)
         findNextBtn.setTextColor(pal.textPrimary)
         findCloseBtn.setTextColor(pal.textMuted)
-
-        for (btn in listOf(btnBack, btnForward, btnRefresh, btnHome, btnMediaDl, btnMenu)) {
-            btn.setTextColor(pal.textPrimary)
-        }
-        btnTabGrid.setTextColor(pal.textPrimary)
-        btnTabGrid.background = GradientDrawable().apply {
-            cornerRadius = 10f * density
-            setColor(pal.surfaceElevated)
-            setStroke((1.5f * density).toInt(), pal.border)
-        }
-        btnShields.background = GradientDrawable().apply {
-            cornerRadius = 999f
-            setColor(pal.surfaceElevated)
-        }
 
         if (::tabGridAdapter.isInitialized) {
             tabGridAdapter.updateState(activeTabId, pal)
@@ -868,8 +910,7 @@ class MainActivity : AppCompatActivity() {
                 out.put("ok", true)
                 out.put("msg", "No releases published yet at NebulynxTechnologies/browser.")
             } else if (code in 200..299) {
-                val txt = conn.inputStream.bufferedReader().use { it.readText() }
-                val doc = JSONObject(txt)
+                val doc = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
                 val tag = doc.optString("tag_name")
                 out.put("ok", true)
                 out.put("latestVersion", tag)

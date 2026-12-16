@@ -36,5 +36,11 @@
                 <data android:scheme="lynxion" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="false"
+            android:theme="@style/Theme.Lynxion"
+            android:windowSoftInputMode="adjustResize" />
     </application>
 </manifest>

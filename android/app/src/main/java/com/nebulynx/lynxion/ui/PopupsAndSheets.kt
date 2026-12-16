@@ -11,9 +11,9 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.LinearLayout
-import android.widget.Switch
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.materialswitch.MaterialSwitch
 import com.nebulynx.lynxion.R
 import com.nebulynx.lynxion.model.HistoryRecord
 import com.nebulynx.lynxion.model.TabRecord
@@ -69,13 +69,16 @@ object PopupsAndSheets {
         val d = Dialog(context)
         val density = context.resources.displayMetrics.density
         val pad = (18 * density).toInt()
+        val glassBg = if (palette.light) Color.argb(240, 255, 255, 255) else Color.argb(238, 26, 26, 30)
+        val borderCol = if (palette.light) Color.argb(45, 0, 0, 0) else Color.argb(45, 255, 255, 255)
+
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad, pad, pad)
             background = GradientDrawable().apply {
-                cornerRadius = 22f * density
-                setColor(palette.surface)
-                setStroke((1 * density).toInt(), palette.border)
+                cornerRadius = 24f * density
+                setColor(glassBg)
+                setStroke((1 * density).toInt(), borderCol)
             }
         }
 
@@ -98,7 +101,7 @@ object PopupsAndSheets {
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(0, (8 * density).toInt(), 0, (8 * density).toInt())
+                setPadding(0, (6 * density).toInt(), 0, (6 * density).toInt())
             }
             val tv = TextView(context).apply {
                 text = label
@@ -106,7 +109,7 @@ object PopupsAndSheets {
                 setTextColor(palette.textPrimary)
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             }
-            val sw = Switch(context).apply {
+            val sw = MaterialSwitch(context).apply {
                 isChecked = checked
                 setOnCheckedChangeListener { _, b -> onToggle(b); onChanged() }
             }
@@ -129,7 +132,7 @@ object PopupsAndSheets {
         }
 
         val openBtn = TextView(context).apply {
-            text = "Open Full Shields & Filters →"
+            text = "Open Shields Settings →"
             textSize = 13.5f
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
@@ -150,7 +153,7 @@ object PopupsAndSheets {
             setGravity(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
             attributes = attributes.apply {
                 width = (context.resources.displayMetrics.widthPixels * 0.92).toInt()
-                y = (108 * density).toInt()
+                y = (90 * density).toInt()
             }
         }
         d.show()
@@ -161,20 +164,56 @@ object PopupsAndSheets {
         palette: ThemePalette,
         tab: TabRecord,
         storage: LynxionStorage,
+        isBookmarked: Boolean,
         onAction: (String) -> Unit
     ) {
         val d = Dialog(context)
         val density = context.resources.displayMetrics.density
         val pad = (14 * density).toInt()
+        val glassBg = if (palette.light) Color.argb(242, 255, 255, 255) else Color.argb(240, 26, 26, 30)
+        val borderCol = if (palette.light) Color.argb(45, 0, 0, 0) else Color.argb(45, 255, 255, 255)
+
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad, pad, pad)
             background = GradientDrawable().apply {
-                cornerRadius = 22f * density
-                setColor(palette.surface)
-                setStroke((1 * density).toInt(), palette.border)
+                cornerRadius = 24f * density
+                setColor(glassBg)
+                setStroke((1 * density).toInt(), borderCol)
             }
         }
+
+        // Top quick-action pill bar matching clean glass dock aesthetic (Back, Forward, Reload, Star, New Tab, Private)
+        val quickRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, (10 * density).toInt())
+        }
+        fun addQuickBtn(symbol: String, enabled: Boolean, cmd: String) {
+            val tv = TextView(context).apply {
+                text = symbol
+                textSize = 17f
+                gravity = Gravity.CENTER
+                alpha = if (enabled) 1f else 0.35f
+                setTextColor(palette.textPrimary)
+                background = GradientDrawable().apply {
+                    cornerRadius = 999f
+                    setColor(palette.surfaceElevated)
+                }
+                layoutParams = LinearLayout.LayoutParams(0, (38 * density).toInt(), 1f).apply {
+                    marginStart = (3 * density).toInt()
+                    marginEnd = (3 * density).toInt()
+                }
+                if (enabled) setOnClickListener { d.dismiss(); onAction(cmd) }
+            }
+            quickRow.addView(tv)
+        }
+        addQuickBtn("←", tab.canGoBack, "back")
+        addQuickBtn("→", tab.canGoForward, "forward")
+        addQuickBtn("↻", true, "reload")
+        addQuickBtn(if (isBookmarked) "★" else "☆", true, "bookmark")
+        addQuickBtn("+", true, "newTab")
+        card.addView(quickRow)
 
         fun addItem(title: String, badge: String? = null, cmd: String) {
             val row = LinearLayout(context).apply {
@@ -201,7 +240,6 @@ object PopupsAndSheets {
             card.addView(row)
         }
 
-        addItem("New Tab", null, "newTab")
         addItem("New Private Tab", "Incognito", "newPrivateTab")
         if (storage.settings.readerViewExperiment) addItem("Reader View", null, "readerView")
         addItem("Find in Page", null, "findInPage")
@@ -209,18 +247,16 @@ object PopupsAndSheets {
         addItem("Bookmarks", "${storage.bookmarks.size}", "url:lynxion://bookmarks")
         addItem("History", "${storage.history.size}", "url:lynxion://history")
         addItem("Downloads", "${storage.downloads.size}", "url:lynxion://downloads")
-        addItem("Profiles (${storage.activeProfile().name})", null, "url:lynxion://profiles")
-        addItem("More Tools · Passwords & Addresses", null, "url:lynxion://passwords")
-        addItem("Settings", null, "url:lynxion://settings")
+        addItem("Settings", null, "settings")
 
         d.setContentView(card)
         d.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setGravity(Gravity.BOTTOM or Gravity.END)
             attributes = attributes.apply {
-                width = (290 * density).toInt()
-                x = (10 * density).toInt()
-                y = (108 * density).toInt()
+                width = (296 * density).toInt()
+                x = (12 * density).toInt()
+                y = (90 * density).toInt()
                 flags = flags or WindowManager.LayoutParams.FLAG_DIM_BEHIND
                 dimAmount = 0.35f
             }

@@ -3,8 +3,8 @@
     <style name="Theme.Lynxion" parent="Theme.Material3.DayNight.NoActionBar">
         <item name="android:fontFamily">@font/outfit</item>
         <item name="fontFamily">@font/outfit</item>
-        <item name="android:statusBarColor">@color/lynxion_bg_dark</item>
-        <item name="android:navigationBarColor">@color/lynxion_bg_dark</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="colorPrimary">@color/lynxion_accent_blue</item>
     </style>
 </resources>
