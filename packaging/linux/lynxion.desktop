@@ -1,0 +1,16 @@
+[Desktop Entry]
+Name=Lynxion
+GenericName=Web Browser
+Comment=Privacy-focused WebKit browser by Nebulynx Technologies
+Exec=lynxion %U
+Icon=lynxion
+Terminal=false
+Type=Application
+Categories=Network;WebBrowser;
+MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;x-scheme-handler/lynxion;
+StartupNotify=true
+Actions=Incognito;
+
+[Desktop Action Incognito]
+Name=New Incognito Window
+Exec=lynxion --incognito

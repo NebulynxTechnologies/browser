@@ -1,0 +1,16 @@
+# Build outputs and packaged installers
+build/
+build-*/
+dist/
+out/
+
+# IDE and local user caches
+.vs/
+*.user
+*.suo
+*.pdb
+*.ilk
+*.obj
+*.tmp
+*.log
+CMakeUserPresets.json

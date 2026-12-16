@@ -1,0 +1,22 @@
+app-id: com.nebulynx.Lynxion
+runtime: org.gnome.Platform
+runtime-version: '46'
+sdk: org.gnome.Sdk
+command: lynxion
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  - --share=network
+  - --socket=pulseaudio
+modules:
+  - name: lynxion
+    buildsystem: cmake-ninja
+    sources:
+      - type: dir
+        path: ../..
+    post-install:
+      - install -Dm644 packaging/linux/lynxion.desktop /app/share/applications/com.nebulynx.Lynxion.desktop
+      - install -Dm644 assets/icon.png /app/share/icons/hicolor/256x256/apps/com.nebulynx.Lynxion.png
+      - sed -i 's/Icon=lynxion/Icon=com.nebulynx.Lynxion/' /app/share/applications/com.nebulynx.Lynxion.desktop
