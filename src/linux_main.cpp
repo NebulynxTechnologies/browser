@@ -148,6 +148,7 @@ int main(int argc, char** argv) {
     std::string startUrl;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--incognito") == 0) app.incognito = true;
+        else if (std::strcmp(argv[i], "--transparent-ui") == 0) app.settings.linuxTransparency = true;
         else if (argv[i][0] != '-') startUrl = argv[i];
     }
 
@@ -166,7 +167,23 @@ int main(int argc, char** argv) {
     }
 
     app.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-    gtk_window_set_title(GTK_WINDOW(app.window), app.incognito ? "Lynxion (Incognito)" : "Lynxion v0.1.0");
+    if (app.settings.linuxTransparency) {
+        GdkScreen* screen = gtk_widget_get_screen(app.window);
+        if (GdkVisual* rgba = gdk_screen_get_rgba_visual(screen)) {
+            gtk_widget_set_visual(app.window, rgba);
+            gtk_widget_set_app_paintable(app.window, TRUE);
+        }
+        GtkCssProvider* css = gtk_css_provider_new();
+        gtk_css_provider_load_from_data(
+            css,
+            "window { background-color: rgba(24, 25, 29, 0.72); } "
+            "box, notebook header { background-color: rgba(30, 31, 36, 0.58); }",
+            -1, nullptr);
+        gtk_style_context_add_provider_for_screen(
+            screen, GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+        g_object_unref(css);
+    }
+    gtk_window_set_title(GTK_WINDOW(app.window), app.incognito ? "Lynxion (Incognito)" : "Lynxion v0.2.0");
     gtk_window_set_default_size(GTK_WINDOW(app.window), 1280, 820);
     // Use normal Linux icon (assets/icon.png installed as lynxion.png)
     gtk_window_set_icon_name(GTK_WINDOW(app.window), "lynxion");

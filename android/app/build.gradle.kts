@@ -12,8 +12,30 @@ android {
         applicationId = "com.nebulynx.lynxion"
         minSdk = 26
         targetSdk = 35
-        versionCode = 100
-        versionName = "0.1.0"
+        versionCode = 200
+        versionName = "0.2.0"
+    }
+
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("foss") {
+            dimension = "distribution"
+            buildConfigField("boolean", "ENABLE_IN_APP_UPDATER", "true")
+            buildConfigField("String", "APK_RELEASE_ASSET_NAME", "\"browser-foss-release.apk\"")
+        }
+        create("obtain") {
+            dimension = "distribution"
+            buildConfigField("boolean", "ENABLE_IN_APP_UPDATER", "false")
+            buildConfigField("String", "APK_RELEASE_ASSET_NAME", "\"browser-obtain-release.apk\"")
+        }
+    }
+
+    applicationVariants.all {
+        val variant = this
+        variant.outputs.configureEach {
+            val outImpl = this as? com.android.build.gradle.internal.api.BaseVariantOutputImpl
+            outImpl?.outputFileName = "browser-${variant.flavorName}-${variant.buildType.name}.apk"
+        }
     }
 
     buildTypes {
@@ -34,6 +56,7 @@ android {
     buildFeatures {
         viewBinding = true
         compose = true
+        buildConfig = true
     }
 
     lint {
@@ -69,5 +92,7 @@ dependencies {
     implementation("androidx.compose.material3:material3:1.4.0")
     implementation("androidx.compose.material:material-ripple:1.10.3")
     implementation("io.github.kyant0:backdrop:1.0.4")
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
     implementation("org.mozilla.geckoview:geckoview-omni:138.0.20250517143237")
 }

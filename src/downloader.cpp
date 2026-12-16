@@ -48,7 +48,7 @@ bool probeHttpRange(const std::wstring& wurl, uint64_t& outSize, bool& outSuppor
     uc.lpszUrlPath = path; uc.dwUrlPathLength = 2048;
     if (!WinHttpCrackUrl(wurl.c_str(), static_cast<DWORD>(wurl.size()), 0, &uc)) return false;
 
-    HINTERNET ses = WinHttpOpen(L"Lynxion/0.0.97", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
+    HINTERNET ses = WinHttpOpen(L"Lynxion/0.2.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
     if (!ses) return false;
     WinHttpSetTimeouts(ses, 4000, 4000, 5000, 8000);
     HINTERNET con = WinHttpConnect(ses, host, uc.nPort, 0);
@@ -91,7 +91,7 @@ bool downloadHttpChunk(
     uc.lpszUrlPath = path; uc.dwUrlPathLength = 2048;
     if (!WinHttpCrackUrl(wurl.c_str(), static_cast<DWORD>(wurl.size()), 0, &uc)) return false;
 
-    HINTERNET ses = WinHttpOpen(L"Lynxion/0.0.97", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
+    HINTERNET ses = WinHttpOpen(L"Lynxion/0.2.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
     if (!ses) return false;
     WinHttpSetTimeouts(ses, 6000, 6000, 10000, 15000);
     HINTERNET con = WinHttpConnect(ses, host, uc.nPort, 0);
@@ -312,9 +312,20 @@ void ParallelDownloader::startMediaDownload(
     const std::string& pageUrl,
     const std::string& fallbackDirectMediaUrl,
     std::function<void()> onUpdated,
-    std::function<void(const std::wstring& msg)> onStatusNotice) {
+    std::function<void(const std::wstring& msg)> onStatusNotice,
+    const std::string& formatSpec) {
 
-    if (!state || pageUrl.empty()) return;
+    if (!state) return;
+    if (!fallbackDirectMediaUrl.empty() && formatSpec == "direct") {
+        startDownload(state, fallbackDirectMediaUrl, {}, std::move(onUpdated));
+        return;
+    }
+    if (pageUrl.empty()) {
+        if (!fallbackDirectMediaUrl.empty()) {
+            startDownload(state, fallbackDirectMediaUrl, {}, std::move(onUpdated));
+        }
+        return;
+    }
     std::wstring ytDlp = findToolOnSystem(L"yt-dlp.exe");
     if (ytDlp.empty()) {
         if (!fallbackDirectMediaUrl.empty()) {
@@ -328,11 +339,23 @@ void ParallelDownloader::startMediaDownload(
     fs::path dir = state->downloadsDefaultDir();
     std::error_code ec;
     fs::create_directories(dir, ec);
-    uint64_t dlId = state->beginDownload("Video Download (yt-dlp)", pageUrl, wideToUtf8(dir.wstring()));
+    std::string label = "Video Download (yt-dlp" + (formatSpec.empty() ? "" : (" " + formatSpec)) + ")";
+    uint64_t dlId = state->beginDownload(label, pageUrl, wideToUtf8(dir.wstring()));
     if (onUpdated) onUpdated();
 
-    std::thread([state, ytDlp, dir, pageUrl, dlId, onUpdated]() {
-        std::wstring cmd = L"\"" + ytDlp + L"\" -P \"" + dir.wstring() + L"\" -o \"%(title)s.%(ext)s\" \"" + utf8ToWide(pageUrl) + L"\"";
+    std::wstring fmtArgs;
+    if (formatSpec == "ytdlp-audio" || formatSpec == "audio") {
+        fmtArgs = L"-x --audio-format m4a ";
+    } else if (formatSpec == "ytdlp-1080" || formatSpec == "1080p") {
+        fmtArgs = L"-f \"bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080]/best\" ";
+    } else if (formatSpec == "ytdlp-720" || formatSpec == "720p") {
+        fmtArgs = L"-f \"bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720]/best\" ";
+    } else if (formatSpec == "ytdlp-480" || formatSpec == "480p") {
+        fmtArgs = L"-f \"bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/best[height<=480]/best\" ";
+    }
+
+    std::thread([state, ytDlp, dir, pageUrl, dlId, fmtArgs, onUpdated]() {
+        std::wstring cmd = L"\"" + ytDlp + L"\" " + fmtArgs + L"-P \"" + dir.wstring() + L"\" -o \"%(title)s.%(ext)s\" \"" + utf8ToWide(pageUrl) + L"\"";
         STARTUPINFOW si{sizeof(si)};
         si.dwFlags = STARTF_USESHOWWINDOW;
         si.wShowWindow = SW_HIDE;

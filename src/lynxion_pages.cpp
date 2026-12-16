@@ -1,5 +1,6 @@
 #include "lynxion_pages.h"
 #include "assets.h"
+#include "gecko_tab.h"
 
 #include <algorithm>
 #include <cctype>
@@ -197,11 +198,19 @@ std::string buildExperimentsHtml(const BrowserState& state) {
     gap: 18px; padding: 16px 18px; border-bottom: 1px solid var(--border);
   }
   .flag-row:last-child { border-bottom: none; }
-  .flag-title { font-size: 14.5px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .flag-title { font-size: 14.5px; font-weight: 600; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .flag-id {
     font-family: Consolas, monospace; font-size: 11.5px;
     padding: 2px 7px; border-radius: 6px; background: var(--input); color: var(--muted);
   }
+  .plat-pill {
+    font-size: 10.5px; font-weight: 600; padding: 2px 8px; border-radius: 999px;
+    letter-spacing: 0.01em;
+  }
+  .plat-avail { background: rgba(52, 199, 89, 0.14); color: #34c759; }
+  .plat-unavail { background: rgba(239, 68, 68, 0.14); color: #f87171; }
+  .flag-row.is-unavailable { opacity: 0.62; }
+  .flag-row.is-unavailable .switch { pointer-events: none; opacity: 0.45; }
   .flag-desc { font-size: 12.5px; color: var(--muted); margin-top: 4px; line-height: 1.45; }
   select, .dropdown-btn {
     background: var(--input); color: var(--text);
@@ -305,6 +314,16 @@ std::string buildExperimentsHtml(const BrowserState& state) {
           <span class="slider"></span>
         </label>
       </div>
+      <div class="flag-row" data-search="firefox addons xpi mozilla webextension experimental">
+        <div>
+          <div class="flag-title">Firefox Add-ons Support (.xpi) <span class="flag-id">#firefox-addons</span> <span class="plat-pill plat-avail">Available</span></div>
+          <div class="flag-desc">Extends experimental extension support with Mozilla Add-ons (&ldquo;Add to Lynxion&rdquo; on addons.mozilla.org) and local .xpi package installs using the shared browser.* &amp; chrome.* runtime.</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="cbFirefoxAddons" )HTML" << (s.firefoxAddonsEnabled ? "checked" : "") << R"HTML(>
+          <span class="slider"></span>
+        </label>
+      </div>
       <div class="flag-row" data-search="extra features arc command palette ctrl+k">
         <div>
           <div class="flag-title">Extra Features (Command Palette) <span class="flag-id">#extra-command-palette</span></div>
@@ -355,13 +374,63 @@ std::string buildExperimentsHtml(const BrowserState& state) {
           <span class="slider"></span>
         </label>
       </div>
-      <div class="flag-row" data-search="multi engine switching chromium webkit blink webview2">
+      <div class="flag-row" data-search="multi engine switching chromium webkit gecko firefox per site">
         <div>
-          <div class="flag-title">Multi-engine Switching <span class="flag-id">#multi-engine-switching</span></div>
-          <div class="flag-desc">Exposes a Chromium vs. WebKit rendering engine switcher inside Settings &rarr; Appearance and Behavior.</div>
+          <div class="flag-title">Web Engine Switching &amp; Gecko Runtime <span class="flag-id">#multi-engine-switching</span> <span class="plat-pill plat-avail">Available</span></div>
+          <div class="flag-desc">Enables global and per-site engine routing between WebKit, Chromium (WebView2), and Gecko (Firefox runtime/compatibility), e.g. Gecko for youtube.com, inside Settings &rarr; Appearance and Behavior.</div>
         </div>
         <label class="switch">
           <input type="checkbox" id="cbMultiEngine" )HTML" << (s.multiEngineSwitching ? "checked" : "") << R"HTML(>
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="flag-row" data-search="liquid glass ui blur acrylic translucent desktop">
+        <div>
+          <div class="flag-title">Liquid Glass UI &amp; Blur <span class="flag-id">#liquid-glass</span> <span class="plat-pill plat-avail">Available</span></div>
+          <div class="flag-desc">Applies frosted translucent glass chrome, specular highlight borders, and OS-level acrylic backdrop blur across toolbars, tabs, menus, and internal pages.</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="cbLiquidGlass" )HTML" << (s.liquidGlass ? "checked" : "") << R"HTML(>
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="flag-row" data-search="tab groups organize collapse color pills">
+        <div>
+          <div class="flag-title">Tab Groups <span class="flag-id">#tab-groups</span> <span class="plat-pill plat-avail">Available</span></div>
+          <div class="flag-desc">Enables color-coded, collapsible Tab Groups via tab right-click menu on both horizontal and vertical tab strips.</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="cbTabGroups" )HTML" << (s.tabGroupsEnabled ? "checked" : "") << R"HTML(>
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="flag-row" data-search="search suggestions omnibox autocomplete">
+        <div>
+          <div class="flag-title">Live Search Suggestions <span class="flag-id">#search-suggestions</span> <span class="plat-pill plat-avail">Available</span></div>
+          <div class="flag-desc">Fetches live search engine autocomplete suggestions alongside Bookmarks and History when typing in the centered Omnibox.</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="cbSearchSuggestions" )HTML" << (s.searchSuggestions ? "checked" : "") << R"HTML(>
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="flag-row is-unavailable" data-search="linux transparency gtk rgba blur unavailable windows">
+        <div>
+          <div class="flag-title">Linux Compositor Transparency <span class="flag-id">#linux-transparency</span> <span class="plat-pill plat-unavail">Unavailable on Windows</span></div>
+          <div class="flag-desc">Native GTK3 RGBA compositor transparency for Linux desktops (Wayland / X11). Use Windows 11 Transparency or Liquid Glass on Windows.</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="cbLinuxTransparency" disabled>
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="flag-row is-unavailable" data-search="material you dynamic colors android exclusive unavailable desktop">
+        <div>
+          <div class="flag-title">Material You Dynamic Colors <span class="flag-id">#material-you</span> <span class="plat-pill plat-unavail">Unavailable on Desktop (Android Exclusive)</span></div>
+          <div class="flag-desc">Wallpaper-derived dynamic color palettes powered by Android 12+ System Monet tokens. Available in the Android version of Lynxion.</div>
+        </div>
+        <label class="switch">
+          <input type="checkbox" id="cbMaterialYou" disabled>
           <span class="slider"></span>
         </label>
       </div>
@@ -452,11 +521,15 @@ async function patchSettings(patch) {
 document.getElementById('cbVerticalTabs').onchange = (e) => patchSettings({ verticalTabs: e.target.checked });
 document.getElementById('cbExtensionsEnabled').onchange = (e) => patchSettings({ extensionsEnabled: e.target.checked });
 document.getElementById('cbCwsSupport').onchange = (e) => patchSettings({ chromeWebStoreSupport: e.target.checked });
+document.getElementById('cbFirefoxAddons').onchange = (e) => patchSettings({ firefoxAddonsEnabled: e.target.checked });
 document.getElementById('cbExtraCmd').onchange = (e) => patchSettings({ extraCommandPalette: e.target.checked });
 document.getElementById('cbExtraSplit').onchange = (e) => patchSettings({ extraSplitView: e.target.checked });
 document.getElementById('cbExtraReader').onchange = (e) => patchSettings({ extraReaderView: e.target.checked });
 document.getElementById('cbDrmSupport').onchange = (e) => patchSettings({ drmSupport: e.target.checked });
 document.getElementById('cbMultiEngine').onchange = (e) => patchSettings({ multiEngineSwitching: e.target.checked });
+document.getElementById('cbLiquidGlass').onchange = (e) => patchSettings({ liquidGlass: e.target.checked });
+document.getElementById('cbTabGroups').onchange = (e) => patchSettings({ tabGroupsEnabled: e.target.checked });
+document.getElementById('cbSearchSuggestions').onchange = (e) => patchSettings({ searchSuggestions: e.target.checked });
 document.getElementById('cbOneLineUi').onchange = (e) => patchSettings({ oneLineUi: e.target.checked });
 document.getElementById('cbMediaDownloader').onchange = (e) => patchSettings({ mediaDownloader: e.target.checked });
 document.getElementById('cbMediaPlayer').onchange = (e) => patchSettings({ mediaPlayerEnabled: e.target.checked });
@@ -505,11 +578,15 @@ document.getElementById('btnResetFlags').onclick = async () => {
   document.getElementById('lblVertWidth').textContent = 'Standard (224 px)';
   document.getElementById('cbExtensionsEnabled').checked = false;
   document.getElementById('cbCwsSupport').checked = false;
+  document.getElementById('cbFirefoxAddons').checked = false;
   document.getElementById('cbExtraCmd').checked = false;
   document.getElementById('cbExtraSplit').checked = false;
   document.getElementById('cbExtraReader').checked = false;
   document.getElementById('cbDrmSupport').checked = false;
   document.getElementById('cbMultiEngine').checked = false;
+  document.getElementById('cbLiquidGlass').checked = false;
+  document.getElementById('cbTabGroups').checked = true;
+  document.getElementById('cbSearchSuggestions').checked = true;
   document.getElementById('cbOneLineUi').checked = false;
   document.getElementById('cbMediaDownloader').checked = false;
   document.getElementById('cbMediaPlayer').checked = false;
@@ -521,12 +598,16 @@ document.getElementById('btnResetFlags').onclick = async () => {
     verticalTabsWidth: 224,
     extensionsEnabled: false,
     chromeWebStoreSupport: false,
+    firefoxAddonsEnabled: false,
     extraCommandPalette: false,
     extraSplitView: false,
     extraReaderView: false,
     drmSupport: false,
     multiEngineSwitching: false,
     browserEngine: 'webkit',
+    liquidGlass: false,
+    tabGroupsEnabled: true,
+    searchSuggestions: true,
     oneLineUi: false,
     mediaDownloader: false,
     mediaPlayerEnabled: false,
@@ -1398,7 +1479,8 @@ const SELECT_META = {
     key: 'browserEngine', valueType: 'string',
     options: [
       { value: 'webkit', label: 'WebKit (Default Privacy Engine)' },
-      { value: 'chromium', label: 'Chromium (Edge WebView2)' }
+      { value: 'chromium', label: 'Chromium (Edge WebView2)' },
+      { value: 'gecko', label: 'Gecko (Firefox Compatibility / Runtime)' }
     ]
   },
   selMinFont: {
@@ -1653,10 +1735,20 @@ function renderMain() {
         ${s.multiEngineSwitching ? `
         <div class="row">
           <div class="row-text">
-            <div class="row-title">Rendering Engine</div>
-            <div class="row-desc">Switch new web views between WebKit and Chromium (WebView2) &middot; Restart or new tabs apply engine changes cleanly</div>
+            <div class="row-title">Default Web Engine</div>
+            <div class="row-desc">Switch web views between WebKit, Chromium (WebView2), and Gecko (Firefox engine)</div>
           </div>
           ${dropdownBtnHtml('selBrowserEngine', s.browserEngine || 'webkit')}
+        </div>
+        <div class="toolbar-row" style="flex-direction:column;align-items:stretch;gap:8px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span style="font-size:13px;font-weight:500;">Per-Site Engine Rules (e.g. youtube.com=gecko)</span>
+            <div style="display:flex;gap:6px;">
+              <button class="btn" id="btnPresetYtGecko">Gecko for YouTube</button>
+              <button class="btn btn-primary" id="btnSaveSiteEngines">Save Rules</button>
+            </div>
+          </div>
+          <textarea id="txtSiteEngineRules" placeholder="youtube.com=gecko&#10;discord.com=chromium" style="min-height:66px;">${esc(s.siteEngineRules || '')}</textarea>
         </div>` : ''}
       </div>
       <div class="group-label">Toolbar &amp; Tabs</div>
@@ -1780,6 +1872,7 @@ function renderMain() {
       <div class="group-label">Memory &amp; Speed</div>
       <div class="group">
         ${toggleRow('backgroundTabThrottling', 'Throttle Inactive Background Tabs', 'Lowers background timer priority on hidden tabs to keep foreground pages fast')}
+        ${toggleRow('liquidGlass', 'Liquid Glass UI &amp; Acrylic Blur', 'Applies translucent frosted glass chrome, blurred popups, and OS acrylic backdrop effects')}
         ${toggleRow('dnsPrefetch', 'Preload Pages &amp; Speculative DNS (Low Privacy)', 'Allows pre-resolving hovered links; disabled by default for stricter privacy')}
         ${toggleRow('smoothScrolling', 'Smooth Scrolling', 'Enable fluid wheel and trackpad inertia in WebKit')}
       </div>
@@ -1796,6 +1889,7 @@ function renderMain() {
           </div>
           ${dropdownBtnHtml('selSearchEngine', s.searchEngine || 'duckduckgo')}
         </div>
+        ${toggleRow('searchSuggestions', 'Live Search Suggestions', 'Show instant autocomplete suggestions from your search engine in the centered Omnibox')}
       </div>
     `;
   } else if (currentSection === 'defaultbrowser') {
@@ -1911,14 +2005,17 @@ function renderMain() {
       </div>
     ` : `
       <div class="pane-header">
-        <div><div class="pane-title">Extensions (Experimental)</div><div class="pane-sub">Chrome Manifest V2 / V3 compatibility runtime (content scripts, chrome.storage, chrome.tabs, popups)</div></div>
-        <button class="btn btn-primary" id="btnPickExt">Load Unpacked...</button>
+        <div><div class="pane-title">Extensions &amp; Add-ons (Experimental)</div><div class="pane-sub">Chrome MV2/MV3 &amp; Firefox Add-ons (.xpi) shared compatibility runtime</div></div>
+        <div style="display:flex;gap:8px;">
+          <button class="btn" id="btnPickXpi">Install .xpi Add-on...</button>
+          <button class="btn btn-primary" id="btnPickExt">Load Unpacked...</button>
+        </div>
       </div>
       <div class="group">
         <div class="row">
           <div class="row-text">
-            <div class="row-title">Extension Support &amp; Chrome Web Store</div>
-            <div class="row-desc">Enable Extension Support (${s.extensionsEnabled ? 'Enabled' : 'Disabled'}) and &ldquo;Add to Lynxion&rdquo; Chrome Web Store support (${s.chromeWebStoreSupport ? 'Enabled' : 'Disabled'}) under <a href="lynxion://experiments" style="color:var(--accent);text-decoration:none;font-weight:500;">lynxion://experiments</a>.</div>
+            <div class="row-title">Extension Stores &amp; Firefox Add-ons</div>
+            <div class="row-desc">Extensions (${s.extensionsEnabled ? 'On' : 'Off'}) &middot; Chrome Web Store (${s.chromeWebStoreSupport ? 'On' : 'Off'}) &middot; Firefox Add-ons (${s.firefoxAddonsEnabled ? 'On' : 'Off'}) in <a href="lynxion://experiments" style="color:var(--accent);text-decoration:none;font-weight:500;">lynxion://experiments</a>.</div>
           </div>
           <a class="btn" href="lynxion://experiments" style="text-decoration:none;">Open Experiments</a>
         </div>
@@ -1932,7 +2029,7 @@ function renderMain() {
         ${exts.length === 0 ? '<div class="empty-state">No unpacked Chrome extensions loaded yet. Click "Load Unpacked..." to choose an extension directory containing manifest.json.</div>' : exts.map(e => `
           <div class="row">
             <div class="row-text">
-              <div class="row-title">${esc(e.name)} <span class="badge">v${esc(e.version)} &middot; MV${e.manifestVersion}</span></div>
+              <div class="row-title">${esc(e.name)} <span class="badge">${e.sourceType === 'firefox' ? 'Firefox Add-on' : 'Chrome'} &middot; v${esc(e.version)} &middot; MV${e.manifestVersion}</span></div>
               <div class="row-desc">${esc(e.description || e.folderPath)} &middot; ${e.contentScriptCount} content script(s)</div>
             </div>
             <div style="display:flex;gap:6px;align-items:center;">
@@ -2091,19 +2188,19 @@ function renderMain() {
   } else if (currentSection === 'about') {
     const upd = window.__lynxionLastUpd || { state: 'idle', msg: 'Click Check for Updates to query GitHub Releases (NebulynxTechnologies/browser).' };
     html = `
-      <div class="pane-header"><div><div class="pane-title">About Nebulynx Lynxion</div><div class="pane-sub">Version ${esc(STATE.version || '0.1.0')} &middot; WebKit2 + Chromium + Direct2D + C++20</div></div></div>
+      <div class="pane-header"><div><div class="pane-title">About Nebulynx Lynxion</div><div class="pane-sub">Version ${esc(STATE.version || '0.2.0')} &middot; WebKit2 + Chromium + Gecko + Direct2D + C++20</div></div></div>
       <div class="group">
         <div class="about-hero">
           <div>
             ${LOGO_DARK_URI ? `<img class="logo-dark" src="${LOGO_DARK_URI}" style="height:36px;width:auto;margin-bottom:8px;">` : ''}
             ${LOGO_LIGHT_URI ? `<img class="logo-light" src="${LOGO_LIGHT_URI}" style="height:36px;width:auto;margin-bottom:8px;">` : ''}
-            <div class="row-desc">Nebulynx Lynxion Version ${esc(STATE.version || '0.1.0')} &middot; Alpha</div>
+            <div class="row-desc">Nebulynx Lynxion Version ${esc(STATE.version || '0.2.0')} &middot; Alpha</div>
             <div class="row-desc" style="margin-top:4px;">Copyright &copy; 2022 - 2027 Nebulynx Technologies. All rights reserved.</div>
           </div>
         </div>
         <div class="row">
           <div class="row-text">
-            <div class="row-title">Software Updates <span class="badge" style="margin-left:6px;">${esc(upd.latestVersion ? ('Latest: ' + upd.latestVersion) : ('v' + (STATE.version || '0.1.0')))}</span></div>
+            <div class="row-title">Software Updates <span class="badge" style="margin-left:6px;">${esc(upd.latestVersion ? ('Latest: ' + upd.latestVersion) : ('v' + (STATE.version || '0.2.0')))}</span></div>
             <div class="row-desc" id="updStatusText">${esc(upd.msg)}</div>
           </div>
           <div style="display:flex;gap:8px;">
@@ -2189,6 +2286,25 @@ function bindMainHandlers() {
   }
   const btnPickExt = document.getElementById('btnPickExt');
   if (btnPickExt) btnPickExt.onclick = async () => { await sendIpc({ type: 'pickAndInstallExtension' }); renderAll(); };
+  const btnPickXpi = document.getElementById('btnPickXpi');
+  if (btnPickXpi) btnPickXpi.onclick = async () => { await sendIpc({ type: 'pickAndInstallXpi' }); renderAll(); };
+  const btnSaveSiteEngines = document.getElementById('btnSaveSiteEngines');
+  if (btnSaveSiteEngines) {
+    btnSaveSiteEngines.onclick = async () => {
+      const val = document.getElementById('txtSiteEngineRules').value || '';
+      await updateSetting('siteEngineRules', val);
+    };
+  }
+  const btnPresetYtGecko = document.getElementById('btnPresetYtGecko');
+  if (btnPresetYtGecko) {
+    btnPresetYtGecko.onclick = async () => {
+      const box = document.getElementById('txtSiteEngineRules');
+      const cur = (box ? box.value : '').trim();
+      const next = cur ? (cur.includes('youtube.com=') ? cur : (cur + '\nyoutube.com=gecko')) : 'youtube.com=gecko';
+      if (box) box.value = next;
+      await updateSetting('siteEngineRules', next);
+    };
+  }
   const btnInstPath = document.getElementById('btnInstallExtPath');
   if (btnInstPath) {
     btnInstPath.onclick = async () => {
@@ -2710,10 +2826,21 @@ std::string buildMediaPlayerPopupHtml(
     const BrowserState& state,
     const std::string& trackTitle,
     const std::string& trackSrc,
-    bool isPlaying) {
-    (void)state;
+    bool isPlaying,
+    double currentTime,
+    double duration,
+    bool muted,
+    double volume) {
+    const bool isGlass = state.settings().liquidGlass;
     const std::string titleShow = trackTitle.empty() ? "No active web media" : trackTitle;
     const std::string srcShow = trackSrc.empty() ? "Play video/audio in any tab or load a stream URL below" : trackSrc;
+    auto fmtTime = [](double sec) -> std::string {
+        if (sec <= 0.0) return "0:00";
+        int tot = static_cast<int>(sec);
+        int m = tot / 60;
+        int s = tot % 60;
+        return std::to_string(m) + ":" + (s < 10 ? "0" : "") + std::to_string(s);
+    };
     std::ostringstream html;
     html << R"HTML(<!DOCTYPE html>
 <html lang="en" data-lynxion-internal="1">
@@ -2724,12 +2851,12 @@ std::string buildMediaPlayerPopupHtml(
 <style>
 )HTML" << assets().outfitFontCss() << R"HTML(
   :root {
-    --bg: #f6f7f9; --card: #ffffff; --border: rgba(0,0,0,0.09);
+    --bg: )HTML" << (isGlass ? "rgba(246,247,249,0.72)" : "#f6f7f9") << R"HTML(; --card: )HTML" << (isGlass ? "rgba(255,255,255,0.68)" : "#ffffff") << R"HTML(; --border: rgba(0,0,0,0.09);
     --text: #1c1c1e; --muted: #6e6e73; --accent: #0a84ff;
   }
   @media (prefers-color-scheme: dark) {
     :root {
-      --bg: #1e1f22; --card: #28292e; --border: rgba(255,255,255,0.1);
+      --bg: )HTML" << (isGlass ? "rgba(28,29,34,0.72)" : "#1e1f22") << R"HTML(; --card: )HTML" << (isGlass ? "rgba(40,41,46,0.72)" : "#28292e") << R"HTML(; --border: rgba(255,255,255,0.12);
       --text: #f4f4f6; --muted: #a1a1aa; --accent: #0a84ff;
     }
   }
@@ -2737,26 +2864,27 @@ std::string buildMediaPlayerPopupHtml(
   body {
     font-family: "Outfit", "Segoe UI", sans-serif;
     background: var(--bg); color: var(--text);
-    padding: 16px; user-select: none;
+    padding: 14px; user-select: none; backdrop-filter: blur(22px);
   }
   .card {
     background: var(--card); border: 1px solid var(--border);
-    border-radius: 14px; padding: 16px; margin-bottom: 12px;
+    border-radius: 14px; padding: 14px; margin-bottom: 10px;
   }
-  .title { font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .sub { font-size: 11.5px; color: var(--muted); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .controls { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 14px 0 8px; }
+  .title { font-size: 14.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .time-row { display: flex; justify-content: space-between; font-size: 10.5px; color: var(--muted); margin-top: 8px; }
+  .controls { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 12px 0 8px; }
   .cbtn {
-    width: 38px; height: 38px; border-radius: 50%; border: 1px solid var(--border);
-    background: var(--bg); color: var(--text); cursor: pointer; font-size: 13px; font-weight: 600;
+    width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--border);
+    background: var(--bg); color: var(--text); cursor: pointer; font-size: 12px; font-weight: 600;
     transition: transform 0.14s ease, filter 0.14s ease;
   }
   .cbtn:hover { filter: brightness(1.08); transform: scale(1.05); }
   .cbtn:active { transform: scale(0.92); }
-  .cbtn.play { width: 48px; height: 48px; background: var(--accent); color: #fff; border-color: transparent; font-size: 16px; }
-  .vol-row { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .cbtn.play { width: 46px; height: 46px; background: var(--accent); color: #fff; border-color: transparent; font-size: 15px; }
+  .vol-row { display: flex; align-items: center; gap: 8px; font-size: 11.5px; color: var(--muted); margin-top: 6px; }
   input[type="range"] { flex: 1; accent-color: var(--accent); }
-  .url-row { display: flex; gap: 6px; margin-top: 10px; }
+  .url-row { display: flex; gap: 6px; margin-top: 8px; }
   input[type="text"] {
     flex: 1; border: 1px solid var(--border); background: var(--bg); color: var(--text);
     border-radius: 999px; padding: 6px 12px; font-family: inherit; font-size: 12px; outline: none;
@@ -2765,22 +2893,23 @@ std::string buildMediaPlayerPopupHtml(
     border: none; background: var(--accent); color: #fff; border-radius: 999px;
     padding: 6px 14px; font-family: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
   }
-  audio { width: 100%; margin-top: 10px; height: 32px; display: none; }
+  audio { width: 100%; margin-top: 8px; height: 32px; display: none; }
 </style>
 </head>
 <body>
   <div class="card">
     <div class="title" id="mpTitle">)HTML" << htmlEscape(titleShow) << R"HTML(</div>
     <div class="sub" id="mpSub">)HTML" << htmlEscape(srcShow) << R"HTML(</div>
+    <div class="time-row"><span>)HTML" << fmtTime(currentTime) << R"HTML(</span><span>)HTML" << (duration > 0.0 ? fmtTime(duration) : (isPlaying ? "LIVE / STREAM" : "--:--")) << R"HTML(</span></div>
     <div class="controls">
       <button type="button" class="cbtn" id="btnSeekBack" title="-10s">-10s</button>
       <button type="button" class="cbtn play" id="btnPlayPause">)HTML" << (isPlaying ? "&#10074;&#10074;" : "&#9654;") << R"HTML(</button>
       <button type="button" class="cbtn" id="btnSeekFwd" title="+10s">+10s</button>
-      <button type="button" class="cbtn" id="btnMute" title="Mute">M</button>
+      <button type="button" class="cbtn" id="btnMute" title="Mute">)HTML" << (muted ? "U" : "M") << R"HTML(</button>
     </div>
     <div class="vol-row">
       <span>Vol</span>
-      <input type="range" id="rngVol" min="0" max="100" value="80">
+      <input type="range" id="rngVol" min="0" max="100" value=")HTML" << static_cast<int>(std::clamp(volume * 100.0, 0.0, 100.0)) << R"HTML(">
     </div>
     <audio id="localAudio" controls></audio>
   </div>
@@ -2798,7 +2927,11 @@ async function ipc(p) {
   }
   return null;
 }
-document.getElementById('btnPlayPause').onclick = () => ipc({ type: 'mediaPlayerCmd', action: 'toggle' });
+document.getElementById('btnPlayPause').onclick = async () => {
+  await ipc({ type: 'mediaPlayerCmd', action: 'toggle' });
+  const btn = document.getElementById('btnPlayPause');
+  btn.innerHTML = btn.innerHTML.includes('9654') || btn.textContent.trim() === '\u25b6' ? '&#10074;&#10074;' : '&#9654;';
+};
 document.getElementById('btnSeekBack').onclick = () => ipc({ type: 'mediaPlayerCmd', action: 'seekBack' });
 document.getElementById('btnSeekFwd').onclick = () => ipc({ type: 'mediaPlayerCmd', action: 'seekFwd' });
 document.getElementById('btnMute').onclick = () => ipc({ type: 'mediaPlayerCmd', action: 'mute' });
@@ -2813,6 +2946,98 @@ document.getElementById('btnPlayStream').onclick = () => {
   document.getElementById('mpTitle').textContent = u.split('/').pop() || 'Local Stream';
   document.getElementById('mpSub').textContent = u;
 };
+</script>
+</body>
+</html>)HTML";
+    return html.str();
+}
+
+std::string buildMediaDownloaderPopupHtml(
+    const BrowserState& state,
+    const std::string& pageTitle,
+    const std::string& pageUrl,
+    const std::string& optionsJsonArray) {
+    const bool isGlass = state.settings().liquidGlass;
+    const std::string safeTitle = pageTitle.empty() ? "Media Downloader" : pageTitle;
+    const std::string safeOpts = optionsJsonArray.empty() ? "[]" : optionsJsonArray;
+    std::ostringstream html;
+    html << R"HTML(<!DOCTYPE html>
+<html lang="en" data-lynxion-internal="1">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<title>Lynxion Media Downloader</title>
+<style>
+)HTML" << assets().outfitFontCss() << R"HTML(
+  :root {
+    --bg: )HTML" << (isGlass ? "rgba(246,247,249,0.74)" : "#f6f7f9") << R"HTML(; --card: )HTML" << (isGlass ? "rgba(255,255,255,0.72)" : "#ffffff") << R"HTML(; --border: rgba(0,0,0,0.09);
+    --text: #1c1c1e; --muted: #6e6e73; --accent: #0a84ff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: )HTML" << (isGlass ? "rgba(28,29,34,0.74)" : "#1e1f22") << R"HTML(; --card: )HTML" << (isGlass ? "rgba(40,41,46,0.74)" : "#28292e") << R"HTML(; --border: rgba(255,255,255,0.12);
+      --text: #f4f4f6; --muted: #a1a1aa; --accent: #0a84ff;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "Outfit", "Segoe UI", sans-serif;
+    background: var(--bg); color: var(--text);
+    padding: 14px; user-select: none; backdrop-filter: blur(22px);
+  }
+  .head { margin-bottom: 10px; }
+  .title { font-size: 14.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sub { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .list { display: flex; flex-direction: column; gap: 6px; max-height: 200px; overflow-y: auto; }
+  .opt {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+    padding: 9px 11px; cursor: pointer; text-align: left; color: var(--text);
+    font-family: inherit; transition: border-color 0.14s, transform 0.12s;
+  }
+  .opt:hover { border-color: var(--accent); transform: translateY(-1px); }
+  .opt-lbl { font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .opt-q { font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: rgba(10,132,255,0.16); color: var(--accent); flex-shrink: 0; }
+  .empty { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px; font-size: 12px; color: var(--muted); }
+</style>
+</head>
+<body>
+  <div class="head">
+    <div class="title">)HTML" << htmlEscape(safeTitle) << R"HTML(</div>
+    <div class="sub">Select a detected stream or format to download</div>
+  </div>
+  <div class="list" id="optList"></div>
+<script>
+const OPTS = )HTML" << safeOpts << R"HTML(;
+const PAGE_URL = )HTML" << json::dump(json::Value(pageUrl), 0) << R"HTML(;
+const box = document.getElementById('optList');
+if (!OPTS || OPTS.length === 0) {
+  box.innerHTML = '<div class="empty">No playing video/audio streams detected on this page yet. Start playing a video or click below to try yt-dlp on the page URL.</div>'
+    + '<button class="opt" style="margin-top:8px;" onclick="dl(PAGE_URL, \'ytdlp-1080\')"><span class="opt-lbl">Download Page Media via yt-dlp</span><span class="opt-q">Auto</span></button>';
+} else {
+  box.innerHTML = OPTS.map((o, idx) =>
+    `<button type="button" class="opt" data-idx="${idx}">` +
+      `<span class="opt-lbl">${String(o.label || 'Media Stream').replace(/</g,'&lt;')}</span>` +
+      `<span class="opt-q">${String(o.quality || 'Media').replace(/</g,'&lt;')}</span>` +
+    `</button>`
+  ).join('');
+  for (const b of box.querySelectorAll('.opt')) {
+    b.onclick = () => {
+      const o = OPTS[Number(b.dataset.idx)];
+      if (o) dl(o.url || PAGE_URL, o.kind || 'direct');
+    };
+  }
+}
+function dl(url, kind) {
+  if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.lynxion) {
+    window.webkit.messageHandlers.lynxion.postMessage({
+      type: 'downloadSelectedMedia',
+      url: url,
+      pageUrl: PAGE_URL,
+      kind: kind
+    });
+  }
+}
 </script>
 </body>
 </html>)HTML";

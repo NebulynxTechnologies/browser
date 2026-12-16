@@ -37,7 +37,7 @@ bool downloadUrlBytesWinHttp(const std::wstring& url, std::vector<uint8_t>& outB
     if (uc.nScheme != INTERNET_SCHEME_HTTP && uc.nScheme != INTERNET_SCHEME_HTTPS) return false;
 
     HINTERNET hSession = WinHttpOpen(
-        L"Lynxion/0.1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+        L"Lynxion/0.2.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
         WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!hSession) return false;
 

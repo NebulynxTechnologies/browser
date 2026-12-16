@@ -1,4 +1,6 @@
 #include "webkit_tab.h"
+#include "favicon_cache.h"
+#include "gecko_tab.h"
 #include "lynxion_pages.h"
 
 #include <WebKit/WKAuthenticationChallenge.h>
@@ -151,9 +153,10 @@ WebKitEngine::WebKitEngine(
     WKWebsiteDataStoreSetResourceLoadStatisticsEnabled(m_dataStore, true);
 
     WKContextConfigurationRef ctxConf = WKContextConfigurationCreate();
-    WKContextConfigurationSetProcessSwapsOnNavigation(ctxConf, true);
-    WKContextConfigurationSetUsesWebProcessCache(ctxConf, true);
-    WKContextConfigurationSetPrewarmsProcessesAutomatically(ctxConf, true);
+    // Single shared WebProcess model prevents WinCairo multi-tab crashes/hangs at 4+ tabs
+    WKContextConfigurationSetProcessSwapsOnNavigation(ctxConf, false);
+    WKContextConfigurationSetUsesWebProcessCache(ctxConf, false);
+    WKContextConfigurationSetPrewarmsProcessesAutomatically(ctxConf, false);
     m_context = WKContextCreateWithConfiguration(ctxConf);
     WKRelease(ctxConf);
     WKContextSetCacheModel(m_context, kWKCacheModelPrimaryWebBrowser);
@@ -328,6 +331,11 @@ void WebKitEngine::rebuildUserScripts() {
     if (uint16_t mPort = mediaPort()) {
         addScript(buildVideoPlaybackScript(mPort), kWKInjectAtDocumentEnd, false);
     }
+
+    // 7. Gecko Compatibility Layer when Web Engine / Gecko mode is active
+    if (m_state->settings().multiEngineSwitching) {
+        addScript(GeckoRuntime::geckoCompatScriptSource(), kWKInjectAtDocumentStart, false);
+    }
 }
 
 void WebKitEngine::onScriptMessage(WKScriptMessageRef message, WKCompletionListenerRef reply, const void* context) {
@@ -435,13 +443,25 @@ WebKitTab::WebKitTab(
     : m_id(id)
     , m_parentHwnd(parentHwnd)
     , m_engine(engine)
-    , m_sink(sink) {
+    , m_sink(sink)
+    , m_config(config)
+    , m_lastBounds(initialBounds) {
 
-    bool wantChromium = !forceWebKit && engine && engine->state() &&
-        engine->state()->settings().multiEngineSwitching &&
-        engine->state()->settings().browserEngine == "chromium" &&
-        ChromiumView::isAvailable();
-    if (wantChromium) {
+    if (m_config) WKRetain(m_config);
+
+    m_view = WKViewCreate(initialBounds, config, parentHwnd);
+    WKViewSetIsInWindow(m_view, true);
+
+    std::string initialEngine = "webkit";
+    if (!forceWebKit && engine && engine->state() && engine->state()->settings().multiEngineSwitching) {
+        initialEngine = engine->state()->settings().browserEngine;
+        if (initialEngine != "webkit" && initialEngine != "chromium" && initialEngine != "gecko") {
+            initialEngine = "webkit";
+        }
+    }
+    m_activeEngine = initialEngine;
+
+    if (initialEngine == "chromium" && ChromiumView::isAvailable()) {
         auto alive = m_alive;
         ChromiumCallbacks cb;
         cb.onStateChanged = [this, alive]() {
@@ -463,19 +483,16 @@ WebKitTab::WebKitTab(
         m_chromium = std::make_unique<ChromiumView>(
             parentHwnd, initialBounds, engine->state()->activeProfileDir(),
             engine->state()->isIncognito(), std::move(cb));
-        return;
+        if (HWND wkHwnd = WKViewGetWindow(m_view)) ShowWindow(wkHwnd, SW_HIDE);
     }
-
-    m_view = WKViewCreate(initialBounds, config, parentHwnd);
-    WKViewSetIsInWindow(m_view, true);
 
     WKPageRef p = page();
     {
-        // Present a modern Safari/WebKit User-Agent so sites (like Google) serve full modern WebKit UIs
-        // instead of bare legacy HTML fallbacks.
-        WKStringRef ua = WKStringCreateWithUTF8CString(
-            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
-            "(KHTML, like Gecko) Version/18.2 Safari/605.1.15");
+        std::string uaStr = (m_activeEngine == "gecko")
+            ? GeckoRuntime::userAgentString()
+            : "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
+              "(KHTML, like Gecko) Version/18.2 Safari/605.1.15";
+        WKStringRef ua = WKStringCreateWithUTF8CString(uaStr.c_str());
         WKPageSetCustomUserAgent(p, ua);
         WKRelease(ua);
     }
@@ -535,9 +552,13 @@ WebKitTab::WebKitTab(
 
 WebKitTab::~WebKitTab() {
     m_alive->store(false);
+    if (m_sink && !m_responsive) {
+        m_sink->onTabResponsivenessChanged(m_id, true);
+    }
     m_sink = nullptr;
     m_chromium.reset();
     if (m_view) {
+        WKViewSetIsInWindow(m_view, false);
         WKPageRef p = WKViewGetPage(m_view);
         if (p) {
             WKPageSetPageContextMenuClient(p, nullptr);
@@ -549,6 +570,10 @@ WebKitTab::~WebKitTab() {
         WKRelease(m_view);
         m_view = nullptr;
     }
+    if (m_config) {
+        WKRelease(m_config);
+        m_config = nullptr;
+    }
 }
 
 HWND WebKitTab::hwnd() const {
@@ -558,6 +583,84 @@ HWND WebKitTab::hwnd() const {
 
 WKPageRef WebKitTab::page() const {
     return m_view ? WKViewGetPage(m_view) : nullptr;
+}
+
+void WebKitTab::applyEngineForUrl(const std::string& utf8Url) {
+    if (!m_engine || !m_engine->state()) return;
+    const auto& s = m_engine->state()->settings();
+    if (!s.multiEngineSwitching) {
+        if (m_chromium) {
+            m_chromium.reset();
+        }
+        if (m_activeEngine != "webkit") {
+            m_activeEngine = "webkit";
+            if (WKPageRef p = page()) {
+                WKStringRef ua = WKStringCreateWithUTF8CString(
+                    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
+                    "(KHTML, like Gecko) Version/18.2 Safari/605.1.15");
+                WKPageSetCustomUserAgent(p, ua);
+                WKRelease(ua);
+            }
+        }
+        return;
+    }
+
+    std::string host = FaviconCache::hostFromUrl(utf8Url);
+    std::string desired = m_engine->state()->effectiveEngineForHost(host);
+    if (desired == "chromium" && !ChromiumView::isAvailable()) desired = "webkit";
+    if (desired == m_activeEngine && ((desired == "chromium") == (m_chromium != nullptr))) return;
+
+    m_activeEngine = desired;
+    if (desired == "chromium") {
+        if (!m_chromium) {
+            auto alive = m_alive;
+            ChromiumCallbacks cb;
+            cb.onStateChanged = [this, alive]() {
+                if (alive->load() && m_sink) m_sink->onTabStateChanged(m_id);
+            };
+            cb.onBridgeMessage = [this, alive](const std::string& jsonStr) {
+                if (!alive->load() || !m_sink) return;
+                json::Value payload;
+                if (json::parse(jsonStr, payload) && payload.isObject()) {
+                    m_sink->onBridgeMessage(nullptr, payload, nullptr);
+                }
+            };
+            cb.onNavigationFailed = [this, alive](bool isOffline, const std::string& failUrl, int errCode) {
+                if (!alive->load()) return;
+                loadRawHtml(
+                    buildOfflineErrorHtml(failUrl, isOffline, "WV2_" + std::to_string(errCode), "Chromium navigation failed"),
+                    utf8ToWide(failUrl), L"Connection Error");
+            };
+            m_chromium = std::make_unique<ChromiumView>(
+                m_parentHwnd, m_lastBounds, m_engine->state()->activeProfileDir(),
+                m_engine->state()->isIncognito(), std::move(cb));
+        }
+        if (m_view) {
+            if (HWND wkHwnd = WKViewGetWindow(m_view)) ShowWindow(wkHwnd, SW_HIDE);
+        }
+        if (m_isShown) m_chromium->show(m_lastBounds);
+        else m_chromium->hide();
+    } else {
+        if (m_chromium) {
+            m_chromium.reset();
+        }
+        if (WKPageRef p = page()) {
+            std::string uaStr = (desired == "gecko")
+                ? GeckoRuntime::userAgentString()
+                : "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
+                  "(KHTML, like Gecko) Version/18.2 Safari/605.1.15";
+            WKStringRef ua = WKStringCreateWithUTF8CString(uaStr.c_str());
+            WKPageSetCustomUserAgent(p, ua);
+            WKRelease(ua);
+        }
+        if (m_view && m_isShown) {
+            if (HWND wkHwnd = WKViewGetWindow(m_view)) {
+                int w = std::max<int>(1, m_lastBounds.right - m_lastBounds.left);
+                int h = std::max<int>(1, m_lastBounds.bottom - m_lastBounds.top);
+                SetWindowPos(wkHwnd, HWND_TOP, m_lastBounds.left, m_lastBounds.top, w, h, SWP_SHOWWINDOW | SWP_NOACTIVATE);
+            }
+        }
+    }
 }
 
 void WebKitTab::loadUrl(const std::string& utf8Url) {
@@ -598,6 +701,7 @@ void WebKitTab::loadUrl(const std::string& utf8Url) {
     if (m_engine && m_engine->adblock() && m_engine->state()) {
         target = m_engine->adblock()->sanitizeNavigationUrl(target, m_engine->state()->settings());
     }
+    applyEngineForUrl(target);
 
     if (m_chromium) {
         m_chromium->loadUrl(utf8ToWide(target));
@@ -816,28 +920,41 @@ void WebKitTab::hideFind() {
 }
 
 void WebKitTab::show(const RECT& bounds) {
-    if (m_chromium) { m_chromium->show(bounds); return; }
-    if (HWND h = hwnd()) {
-        int w = std::max<int>(1, bounds.right - bounds.left);
-        int hgt = std::max<int>(1, bounds.bottom - bounds.top);
-        SetWindowPos(h, HWND_TOP, bounds.left, bounds.top, w, hgt, SWP_SHOWWINDOW | SWP_NOACTIVATE);
+    bool boundsChanged = !m_isShown ||
+        bounds.left != m_lastBounds.left || bounds.top != m_lastBounds.top ||
+        bounds.right != m_lastBounds.right || bounds.bottom != m_lastBounds.bottom;
+    m_lastBounds = bounds;
+    m_isShown = true;
+    if (m_chromium) {
+        if (m_view) {
+            if (HWND wkHwnd = WKViewGetWindow(m_view)) ShowWindow(wkHwnd, SW_HIDE);
+        }
+        m_chromium->show(bounds);
+        return;
     }
-    if (m_view) {
-        WKViewSetIsInWindow(m_view, true);
+    if (HWND h = hwnd()) {
+        if (boundsChanged || !IsWindowVisible(h)) {
+            int w = std::max<int>(1, bounds.right - bounds.left);
+            int hgt = std::max<int>(1, bounds.bottom - bounds.top);
+            SetWindowPos(h, HWND_TOP, bounds.left, bounds.top, w, hgt, SWP_SHOWWINDOW | SWP_NOACTIVATE);
+        }
     }
 }
 
 void WebKitTab::hide() {
-    if (m_chromium) { m_chromium->hide(); return; }
-    if (HWND h = hwnd()) {
-        ShowWindow(h, SW_HIDE);
+    if (!m_isShown) return;
+    m_isShown = false;
+    if (m_chromium) {
+        m_chromium->hide();
+        return;
     }
-    if (m_view) {
-        WKViewSetIsInWindow(m_view, false);
+    if (HWND h = hwnd()) {
+        if (IsWindowVisible(h)) ShowWindow(h, SW_HIDE);
     }
 }
 
 void WebKitTab::setBounds(const RECT& bounds) {
+    m_lastBounds = bounds;
     if (m_chromium) { m_chromium->setBounds(bounds); return; }
     if (HWND h = hwnd()) {
         int w = std::max<int>(1, bounds.right - bounds.left);

@@ -20,17 +20,23 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -100,6 +106,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var geckoView: GeckoView
 
     private val tabs = mutableStateListOf<TabRecord>()
+    private val tabGroups = mutableStateListOf<TabGroupRecord>()
+    private var nextGroupSeq: Int = 1
     private var activeTabId by mutableLongStateOf(0L)
     private var nextTabSeq: Long = 1L
     private var tabGridOpen by mutableStateOf(false)
@@ -110,6 +118,8 @@ class MainActivity : AppCompatActivity() {
     private var omniboxFocused by mutableStateOf(false)
     private var omniboxFocusTrigger by mutableIntStateOf(0)
     private var latestLayoutInfo by mutableStateOf<WindowLayoutInfo?>(null)
+    private var activeMediaInfo by mutableStateOf(ActiveMediaInfo())
+    private val detectedMediaOptions = mutableStateListOf<MediaStreamOption>()
 
     private var lastScrollY = 0
     private var lastDockToggleMs = 0L
@@ -173,8 +183,48 @@ class MainActivity : AppCompatActivity() {
                 "mediaPlayerCmd" -> {
                     val action = json.optString("action")
                     runOnUiThread {
-                        if (action == "openPopup") activeSheet = ActiveBrowserSheet.MEDIA_PLAYER
-                        else dispatchMediaActionToActiveTab(action)
+                        if (action == "openPopup") {
+                            activeTab()?.session?.load(GeckoSession.Loader().uri("javascript:void(window.__lynxionPushMediaSnapshot&&window.__lynxionPushMediaSnapshot())"))
+                            activeSheet = ActiveBrowserSheet.MEDIA_PLAYER
+                        } else {
+                            dispatchMediaActionToActiveTab(action)
+                        }
+                    }
+                    GeckoResult.fromValue(JSONObject().put("ok", true))
+                }
+                "mediaSnapshot" -> {
+                    val optsArr = json.optJSONArray("options")
+                    val parsedOpts = mutableListOf<MediaStreamOption>()
+                    if (optsArr != null) {
+                        for (i in 0 until optsArr.length()) {
+                            val o = optsArr.optJSONObject(i) ?: continue
+                            val u = o.optString("url")
+                            if (u.startsWith("http")) {
+                                parsedOpts.add(
+                                    MediaStreamOption(
+                                        label = o.optString("label", "Media Stream"),
+                                        url = u,
+                                        quality = o.optString("quality", "Stream"),
+                                        kind = o.optString("kind", "video")
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    val snap = ActiveMediaInfo(
+                        hasMedia = json.optBoolean("hasMedia", false),
+                        playing = json.optBoolean("playing", false),
+                        muted = json.optBoolean("muted", false),
+                        volume = json.optDouble("volume", 0.85),
+                        currentTime = json.optDouble("currentTime", 0.0),
+                        duration = json.optDouble("duration", 0.0),
+                        title = json.optString("title"),
+                        sourceUrl = json.optString("sourceUrl")
+                    )
+                    runOnUiThread {
+                        activeMediaInfo = snap
+                        detectedMediaOptions.clear()
+                        detectedMediaOptions.addAll(parsedOpts)
                     }
                     GeckoResult.fromValue(JSONObject().put("ok", true))
                 }
@@ -288,7 +338,44 @@ class MainActivity : AppCompatActivity() {
         else -> (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES
     }
 
-    private fun currentPalette(): ThemePalette = LynxionTheme.palette(isLightTheme(), storage.settings)
+    private fun currentPalette(): ThemePalette = LynxionTheme.palette(isLightTheme(), storage.settings, this)
+
+    private fun createGroupAndAssign(tabId: Long?) {
+        val groupColors = listOf("#3B82F6", "#8B5CF6", "#EC4899", "#10B981", "#F97316", "#06B6D4")
+        val seq = nextGroupSeq++
+        val grp = TabGroupRecord(
+            id = "grp_$seq",
+            name = "Group $seq",
+            colorHex = groupColors[(seq - 1) % groupColors.size],
+            collapsed = false
+        )
+        tabGroups.add(grp)
+        if (tabId != null) {
+            tabs.firstOrNull { it.id == tabId }?.groupId = grp.id
+        }
+        uiRevision++
+    }
+
+    private fun toggleGroupCollapse(groupId: String) {
+        val g = tabGroups.firstOrNull { it.id == groupId } ?: return
+        g.collapsed = !g.collapsed
+        uiRevision++
+    }
+
+    private fun cycleTabGroup(tabId: Long) {
+        val t = tabs.firstOrNull { it.id == tabId } ?: return
+        if (tabGroups.isEmpty()) {
+            createGroupAndAssign(tabId)
+            return
+        }
+        val curIdx = tabGroups.indexOfFirst { it.id == t.groupId }
+        t.groupId = when {
+            curIdx < 0 -> tabGroups.first().id
+            curIdx + 1 < tabGroups.size -> tabGroups[curIdx + 1].id
+            else -> null
+        }
+        uiRevision++
+    }
 
     private fun activeTab(): TabRecord? = tabs.firstOrNull { it.id == activeTabId }
 
@@ -587,6 +674,9 @@ class MainActivity : AppCompatActivity() {
         activeTabId = id
         geckoView.setSession(tab.session)
         isDockCompact = false
+        activeMediaInfo = ActiveMediaInfo()
+        detectedMediaOptions.clear()
+        tab.session.load(GeckoSession.Loader().uri("javascript:void(window.__lynxionPushMediaSnapshot&&window.__lynxionPushMediaSnapshot())"))
         uiRevision++
     }
 
@@ -643,8 +733,14 @@ class MainActivity : AppCompatActivity() {
             cmd == "newTab" -> createNewTab("lynxion://newtab", isPrivate = false, select = true)
             cmd == "newPrivateTab" -> createNewTab("lynxion://newtab", isPrivate = true, select = true)
             cmd == "commandPalette" -> activeSheet = ActiveBrowserSheet.COMMAND_PALETTE
-            cmd == "mediaPlayer" -> activeSheet = ActiveBrowserSheet.MEDIA_PLAYER
-            cmd == "mediaDownloader" -> activeSheet = ActiveBrowserSheet.MEDIA_DOWNLOADER
+            cmd == "mediaPlayer" -> {
+                tab?.session?.load(GeckoSession.Loader().uri("javascript:void(window.__lynxionPushMediaSnapshot&&window.__lynxionPushMediaSnapshot())"))
+                activeSheet = ActiveBrowserSheet.MEDIA_PLAYER
+            }
+            cmd == "mediaDownloader" -> {
+                tab?.session?.load(GeckoSession.Loader().uri("javascript:void(window.__lynxionPushMediaSnapshot&&window.__lynxionPushMediaSnapshot())"))
+                activeSheet = ActiveBrowserSheet.MEDIA_DOWNLOADER
+            }
             cmd == "readerView" -> tab?.session?.load(GeckoSession.Loader().uri("javascript:void(window.__lynxionToggleReaderView&&window.__lynxionToggleReaderView())"))
             cmd == "findInPage" -> findBarVisible = true
             cmd == "toggleDesktop" && tab != null -> {
@@ -842,9 +938,23 @@ class MainActivity : AppCompatActivity() {
         var omniboxDragX by remember { mutableFloatStateOf(0f) }
         var omniboxDragY by remember { mutableFloatStateOf(0f) }
 
+        val useDesktopChrome = dev.isDesktopEnvironment && storage.settings.desktopUiInDesktopEnv
         val dockMaxWidthDp = (dev.dockMaxWidthPx(resources.displayMetrics.density) / resources.displayMetrics.density)
-        val suggestions = remember(omniboxFocused, omniboxField.text, _rev) {
-            if (omniboxFocused) storage.omniboxSuggestions(omniboxField.text) else emptyList()
+        var liveSearchTerms by remember { mutableStateOf<List<HistoryRecord>>(emptyList()) }
+        LaunchedEffect(omniboxFocused, omniboxField.text, storage.settings.searchSuggestionsEnabled, tab?.isPrivate) {
+            val q = omniboxField.text.trim()
+            if (!omniboxFocused || !storage.settings.searchSuggestionsEnabled || tab?.isPrivate == true || q.length < 2) {
+                liveSearchTerms = emptyList()
+            } else {
+                kotlinx.coroutines.delay(140)
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val fetched = storage.fetchLiveSearchSuggestions(q)
+                    liveSearchTerms = fetched
+                }
+            }
+        }
+        val suggestions = remember(omniboxFocused, omniboxField.text, liveSearchTerms, _rev) {
+            if (omniboxFocused) storage.omniboxSuggestions(omniboxField.text, liveSearchTerms) else emptyList()
         }
 
         LynxionAmbientBackdropCanvas(
@@ -853,10 +963,9 @@ class MainActivity : AppCompatActivity() {
             liquidGlass = glass,
             accentTint = storage.settings.accentTint
         ) {
-            // Bounded main column: Status bar scrim TOP -> GeckoView MIDDLE -> Bottom bar backdrop BOTTOM
             Column(modifier = Modifier.fillMaxSize()) {
-                // 1. Dedicated Top Status Bar Scrim (content never goes under status bar)
-                Box(
+                // 1. Dedicated Top Status Bar Scrim (plus Desktop Top Chrome strictly in Desktop environments)
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(
@@ -864,7 +973,251 @@ class MainActivity : AppCompatActivity() {
                             else Color(pal.bgPrimary)
                         )
                         .statusBarsPadding()
-                )
+                ) {
+                    if (useDesktopChrome) {
+                        val deskHost = if (tab != null && tab.url.startsWith("http")) Uri.parse(tab.url).host ?: "" else ""
+                        val deskSitePaused = deskHost.isNotEmpty() && storage.isHostShieldsPaused(deskHost)
+                        val deskShieldTint = when {
+                            tab?.isPrivate == true -> Color(0xFFA855F7)
+                            !storage.settings.adblockEnabled || storage.settings.adblockLevel == "off" || deskSitePaused -> Color(0xFF71717A)
+                            tab?.url?.startsWith("http://") == true -> Color(0xFFF59E0B)
+                            else -> Color(0xFF22C55E)
+                        }
+                        // Desktop Row 1: Navigation + Centered Glass Contrast Omnibox + Tools
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            LynxionLiquidPillButton(
+                                onClick = { tab?.session?.goBack() },
+                                backdrop = backdrop,
+                                liquidGlass = glass,
+                                palette = pal,
+                                contrastDock = true,
+                                contentPadding = PaddingValues(0.dp),
+                                modifier = Modifier.size(34.dp).alpha(if (tab?.canGoBack == true) 1f else 0.4f)
+                            ) { Text("←", color = Color(pal.textPrimary), fontSize = 15.sp) }
+                            Spacer(Modifier.width(4.dp))
+                            LynxionLiquidPillButton(
+                                onClick = { tab?.session?.goForward() },
+                                backdrop = backdrop,
+                                liquidGlass = glass,
+                                palette = pal,
+                                contrastDock = true,
+                                contentPadding = PaddingValues(0.dp),
+                                modifier = Modifier.size(34.dp).alpha(if (tab?.canGoForward == true) 1f else 0.4f)
+                            ) { Text("→", color = Color(pal.textPrimary), fontSize = 15.sp) }
+                            Spacer(Modifier.width(4.dp))
+                            LynxionLiquidPillButton(
+                                onClick = { reloadActiveTab() },
+                                backdrop = backdrop,
+                                liquidGlass = glass,
+                                palette = pal,
+                                contrastDock = true,
+                                contentPadding = PaddingValues(0.dp),
+                                modifier = Modifier.size(34.dp)
+                            ) { Text("↻", color = Color(pal.textPrimary), fontSize = 15.sp) }
+                            if (storage.settings.showHomeButton) {
+                                Spacer(Modifier.width(4.dp))
+                                LynxionLiquidPillButton(
+                                    onClick = { tab?.let { loadIntoTab(it, "lynxion://newtab") } },
+                                    backdrop = backdrop,
+                                    liquidGlass = glass,
+                                    palette = pal,
+                                    contrastDock = true,
+                                    contentPadding = PaddingValues(0.dp),
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(painter = painterResource(R.drawable.ic_home), contentDescription = "Home", tint = Color(pal.textPrimary), modifier = Modifier.size(16.dp))
+                                }
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(36.dp)
+                                    .lynxionContrastDockPill(backdrop, glass, pal, cornerRadius = 999.dp)
+                                    .padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Image(
+                                    painter = painterResource(R.drawable.ic_shield_check),
+                                    contentDescription = "Shields",
+                                    colorFilter = ColorFilter.tint(deskShieldTint),
+                                    modifier = Modifier.size(18.dp).clickable { activeSheet = ActiveBrowserSheet.SHIELDS }
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Box(modifier = Modifier.weight(1f), contentAlignment = if (omniboxFocused) Alignment.CenterStart else Alignment.Center) {
+                                    if (omniboxField.text.isEmpty()) {
+                                        Text(
+                                            text = "Search ${storage.settings.searchEngine} or link",
+                                            color = Color(pal.textMuted),
+                                            fontFamily = LynxionFont,
+                                            fontSize = 13.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = omniboxField,
+                                        onValueChange = { omniboxField = it },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+                                        keyboardActions = KeyboardActions(onGo = {
+                                            val input = omniboxField.text
+                                            focusManager.clearFocus()
+                                            keyboard?.hide()
+                                            tab?.let { loadIntoTab(it, storage.resolveOmniboxInput(input)) }
+                                        }),
+                                        textStyle = TextStyle(
+                                            color = Color(pal.textPrimary),
+                                            fontFamily = LynxionFont,
+                                            fontSize = 13.5.sp,
+                                            textAlign = if (omniboxFocused) TextAlign.Start else TextAlign.Center
+                                        ),
+                                        cursorBrush = SolidColor(Color(pal.accentColor)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .focusRequester(omniboxFocusReq)
+                                            .onFocusChanged { fs ->
+                                                omniboxFocused = fs.isFocused
+                                                if (fs.isFocused) {
+                                                    val raw = if (tab?.url == "lynxion://newtab") "" else tab?.url ?: ""
+                                                    omniboxField = TextFieldValue(raw, TextRange(0, raw.length))
+                                                } else {
+                                                    omniboxField = TextFieldValue(storage.formatOmniboxLabel(tab?.url ?: ""))
+                                                }
+                                            }
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            if (storage.settings.mediaPlayerEnabled) {
+                                LynxionLiquidPillButton(
+                                    onClick = { handleCommand("mediaPlayer") },
+                                    backdrop = backdrop, liquidGlass = glass, palette = pal, contrastDock = true,
+                                    contentPadding = PaddingValues(0.dp), modifier = Modifier.size(34.dp)
+                                ) { Text("♫", color = Color(pal.textPrimary), fontSize = 14.sp) }
+                                Spacer(Modifier.width(4.dp))
+                            }
+                            if (storage.settings.mediaDownloader) {
+                                LynxionLiquidPillButton(
+                                    onClick = { handleCommand("mediaDownloader") },
+                                    backdrop = backdrop, liquidGlass = glass, palette = pal, contrastDock = true,
+                                    contentPadding = PaddingValues(0.dp), modifier = Modifier.size(34.dp)
+                                ) { Text("⬇", color = Color(pal.textPrimary), fontSize = 14.sp) }
+                                Spacer(Modifier.width(4.dp))
+                            }
+                            LynxionLiquidPillButton(
+                                onClick = { activeSheet = ActiveBrowserSheet.MENU },
+                                backdrop = backdrop, liquidGlass = glass, palette = pal, contrastDock = true,
+                                contentPadding = PaddingValues(0.dp), modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(painter = painterResource(R.drawable.ic_menu_two_line), contentDescription = "Menu", tint = Color(pal.textPrimary), modifier = Modifier.size(18.dp))
+                            }
+                        }
+
+                        // Desktop Row 2: Horizontal Tab Strip + Tab Groups
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(start = 10.dp, end = 10.dp, bottom = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            var lastRenderedGrpId: String? = null
+                            tabs.forEach { tItem ->
+                                val grp = if (storage.settings.tabGroupsEnabled) tabGroups.firstOrNull { it.id == tItem.groupId } else null
+                                if (grp != null && grp.id != lastRenderedGrpId) {
+                                    lastRenderedGrpId = grp.id
+                                    val gCol = try { Color(android.graphics.Color.parseColor(grp.colorHex)) } catch (_: Exception) { Color(pal.accentColor) }
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(gCol.copy(alpha = 0.24f))
+                                            .border(1.dp, gCol.copy(alpha = 0.78f), RoundedCornerShape(8.dp))
+                                            .clickable { toggleGroupCollapse(grp.id) }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(grp.name, color = Color(pal.textPrimary), fontFamily = LynxionFont, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                if (grp == null) lastRenderedGrpId = null
+                                if (grp != null && grp.collapsed && tItem.id != activeTabId) return@forEach
+
+                                val isAct = tItem.id == activeTabId
+                                val gCol = grp?.let { try { Color(android.graphics.Color.parseColor(it.colorHex)) } catch (_: Exception) { Color(pal.accentColor) } }
+                                Row(
+                                    modifier = Modifier
+                                        .widthIn(min = 110.dp, max = 185.dp)
+                                        .height(30.dp)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(
+                                            if (isAct) Color(pal.surfaceElevated)
+                                            else Color(pal.surface).copy(alpha = 0.42f)
+                                        )
+                                        .border(
+                                            width = if (isAct || gCol != null) 1.dp else 0.6.dp,
+                                            color = gCol?.copy(alpha = 0.85f) ?: if (isAct) Color(pal.accentColor).copy(alpha = 0.7f) else Color(pal.border).copy(alpha = 0.5f),
+                                            shape = RoundedCornerShape(9.dp)
+                                        )
+                                        .clickable { switchToTab(tItem.id) }
+                                        .padding(horizontal = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = tItem.title.ifBlank { if (tItem.isPrivate) "Private" else "New Tab" },
+                                        color = if (isAct) Color(pal.textPrimary) else Color(pal.textMuted),
+                                        fontFamily = LynxionFont,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("×", color = Color(pal.textMuted), fontSize = 14.sp, modifier = Modifier.clickable { closeTab(tItem.id) })
+                                }
+                            }
+                            LynxionLiquidPillButton(
+                                onClick = { createNewTab("lynxion://newtab", isPrivate = false, select = true) },
+                                backdrop = backdrop, liquidGlass = glass, palette = pal, contrastDock = true,
+                                contentPadding = PaddingValues(0.dp), modifier = Modifier.size(30.dp)
+                            ) { Text("+", color = Color(pal.textPrimary), fontSize = 16.sp, fontWeight = FontWeight.Bold) }
+                        }
+
+                        AnimatedVisibility(visible = omniboxFocused && suggestions.isNotEmpty(), enter = fadeIn(LynxionSprings.Fluid), exit = fadeOut(LynxionSprings.Snappy)) {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                                    .widthIn(max = 640.dp)
+                                    .fillMaxWidth()
+                                    .heightIn(max = 220.dp)
+                                    .lynxionGlassSurface(backdrop, glass, pal, cornerRadius = 18.dp, elevated = true)
+                                    .padding(6.dp)
+                            ) {
+                                items(suggestions) { rec ->
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                focusManager.clearFocus()
+                                                keyboard?.hide()
+                                                tab?.let { loadIntoTab(it, rec.url) }
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    ) {
+                                        Text(rec.title, color = Color(pal.textPrimary), fontFamily = LynxionFont, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(rec.url, color = Color(pal.textMuted), fontFamily = LynxionFont, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
 
                 // 2. Bounded Web Content + Progress + Chrome Edge/Pull Gestures
                 Box(
@@ -994,14 +1347,13 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
-                // 3. Dedicated Bottom Bar Host & Backdrop (unobstructed below page, respects IME & navigation bar)
+                // 3. Dedicated Bottom Bar Host (transparent background + invisible boundary separating non-scrolled web content;
+                //    hidden only in Desktop Chrome environments where top bar owns controls)
+                if (!useDesktopChrome) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(
-                            if (glass) (if (pal.light) Color(0xDAEBF0FA) else Color(0xDA101218))
-                            else Color(pal.bgPrimary)
-                        )
+                        .background(Color.Transparent)
                         .navigationBarsPadding()
                         .imePadding(),
                     horizontalAlignment = Alignment.CenterHorizontally
@@ -1010,11 +1362,15 @@ class MainActivity : AppCompatActivity() {
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(0.8.dp)
-                            .background(Color(pal.border).copy(alpha = 0.7f))
+                            .background(Color.Transparent)
                     )
 
                     // Omnibox Suggestions Sheet
-                    AnimatedVisibility(visible = omniboxFocused && suggestions.isNotEmpty(), enter = fadeIn() + slideInVertically { it / 3 }, exit = fadeOut()) {
+                    AnimatedVisibility(
+                        visible = omniboxFocused && suggestions.isNotEmpty(),
+                        enter = fadeIn(LynxionSprings.Fluid) + slideInVertically { it / 3 },
+                        exit = fadeOut(LynxionSprings.Snappy)
+                    ) {
                         LazyColumn(
                             modifier = Modifier
                                 .padding(horizontal = 14.dp, vertical = 6.dp)
@@ -1043,7 +1399,7 @@ class MainActivity : AppCompatActivity() {
                     }
 
                     // Find in Page Bar
-                    AnimatedVisibility(visible = findBarVisible, enter = fadeIn() + slideInVertically { it / 2 }, exit = fadeOut()) {
+                    AnimatedVisibility(visible = findBarVisible, enter = fadeIn(LynxionSprings.Fluid) + slideInVertically { it / 2 }, exit = fadeOut(LynxionSprings.Snappy)) {
                         Row(
                             modifier = Modifier
                                 .padding(horizontal = 14.dp, vertical = 6.dp)
@@ -1076,18 +1432,14 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
 
-                    // Floating Bottom Dock powered by Kyant0/AndroidLiquidGlass + Chrome Omnibox Swipes
-                    val dockPadV by animateDpAsState(if (dev.isPhoneLandscape || isDockCompact) 5.dp else 8.dp, label = "dockPadV")
-                    val pillH by animateDpAsState(if (isDockCompact) 38.dp else 44.dp, label = "pillH")
+                    // Floating Bottom Dock: NO surrounding outer border/box; subtle contrast glass pills on Omnibar, Tabs & Menu
+                    val dockPadV by animateDpAsState(if (dev.isPhoneLandscape || isDockCompact) 5.dp else 8.dp, animationSpec = LynxionSprings.MorphDp, label = "dockPadV")
+                    val pillH by animateDpAsState(if (isDockCompact) 38.dp else 44.dp, animationSpec = LynxionSprings.MorphDp, label = "pillH")
                     val dockMod = if (dev.isTabletOrUnfolded) Modifier.widthIn(max = dockMaxWidthDp.dp).fillMaxWidth() else Modifier.fillMaxWidth()
 
                     Row(
                         modifier = dockMod
                             .padding(horizontal = 12.dp, vertical = dockPadV)
-                            .then(
-                                if (isDockCompact) Modifier
-                                else Modifier.lynxionGlassSurface(backdrop, glass, pal, cornerRadius = 999.dp, elevated = false)
-                            )
                             .padding(4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1100,7 +1452,7 @@ class MainActivity : AppCompatActivity() {
                             else -> Color(0xFF22C55E)
                         }
 
-                        // Inner Pill URL Bar with Chrome Horizontal Tab-Swipe + Swipe-Up for Tab Grid
+                        // Inner Pill URL Bar with subtle black/white contrast + Liquid Glass Blur
                         Row(
                             modifier = Modifier
                                 .weight(1f)
@@ -1131,7 +1483,7 @@ class MainActivity : AppCompatActivity() {
                                         )
                                     }
                                 }
-                                .lynxionGlassSurface(backdrop, glass, pal, cornerRadius = 999.dp, elevated = true)
+                                .lynxionContrastDockPill(backdrop, glass, pal, cornerRadius = 999.dp)
                                 .padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -1211,6 +1563,8 @@ class MainActivity : AppCompatActivity() {
                                 backdrop = backdrop,
                                 liquidGlass = glass,
                                 palette = pal,
+                                contrastDock = true,
+                                contentPadding = PaddingValues(0.dp),
                                 modifier = Modifier.size(pillH)
                             ) {
                                 Icon(
@@ -1228,6 +1582,8 @@ class MainActivity : AppCompatActivity() {
                             backdrop = backdrop,
                             liquidGlass = glass,
                             palette = pal,
+                            contrastDock = true,
+                            contentPadding = PaddingValues(0.dp),
                             modifier = Modifier.size(pillH)
                         ) {
                             Icon(
@@ -1239,13 +1595,16 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 }
+                }
             }
 
-            // 4. Full-screen Responsive Tab Grid Overlay with Chrome Swipe-to-Close Cards
+            // 4. Full-screen Responsive Tab Grid Overlay with Chrome Swipe-to-Close Cards & Tab Groups
             val density = resources.displayMetrics.density
             TabGridOverlayCompose(
                 visible = tabGridOpen,
                 tabs = tabs.toList(),
+                tabGroups = tabGroups.toList(),
+                tabGroupsEnabled = storage.settings.tabGroupsEnabled,
                 activeTabId = activeTabId,
                 columns = dev.tabColumns(storage.settings.tabGridColumns),
                 cardHeightDp = (dev.tabCardHeightPx(density) / density).roundToInt(),
@@ -1255,6 +1614,9 @@ class MainActivity : AppCompatActivity() {
                 onSelectTab = { switchToTab(it.id); tabGridOpen = false },
                 onCloseTab = { closeTab(it.id) },
                 onNewTab = { priv -> tabGridOpen = false; createNewTab("lynxion://newtab", isPrivate = priv, select = true) },
+                onCreateGroup = { tid -> createGroupAndAssign(tid) },
+                onToggleGroupCollapse = { gid -> toggleGroupCollapse(gid) },
+                onCycleTabGroup = { tid -> cycleTabGroup(tid) },
                 onDismiss = { tabGridOpen = false }
             )
 
@@ -1268,6 +1630,8 @@ class MainActivity : AppCompatActivity() {
                 storage = storage,
                 rev = _rev,
                 tabs = tabs.toList(),
+                activeMedia = activeMediaInfo,
+                detectedMediaOptions = detectedMediaOptions.toList(),
                 onDismiss = { activeSheet = ActiveBrowserSheet.NONE },
                 onMutateSettings = { applyRuntimePreferences(); uiRevision++ },
                 onCommand = { cmd -> handleCommand(cmd) },

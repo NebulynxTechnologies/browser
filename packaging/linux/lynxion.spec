@@ -1,5 +1,5 @@
 Name:           lynxion
-Version:        0.1.0
+Version:        0.2.0
 Release:        1%{?dist}
 Summary:        Nebulynx Lynxion Privacy WebKit Browser
 License:        Proprietary
@@ -9,7 +9,7 @@ BuildRequires:  cmake, gcc-c++, gtk3-devel, webkit2gtk4.1-devel
 Requires:       gtk3, webkit2gtk4.1
 
 %description
-Nebulynx Lynxion v0.1.0 Alpha — WebKit privacy browser
+Nebulynx Lynxion v0.2.0 Alpha — WebKit privacy browser
 packaged with normal app icon (assets/icon.png).
 
 %build

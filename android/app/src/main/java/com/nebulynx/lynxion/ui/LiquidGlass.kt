@@ -1,6 +1,8 @@
 package com.nebulynx.lynxion.ui
 
 import android.app.Activity
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.RenderEffect
 import android.graphics.Shader
@@ -22,6 +24,7 @@ data class DeviceLayoutInfo(
     val isTabletOrUnfolded: Boolean,
     val isExpandedSplit: Boolean,
     val isLargeLaptop: Boolean,
+    val isDesktopEnvironment: Boolean,
     val hingeVerticalSplitPx: Int?,
     val hingeHorizontalSplitPx: Int?
 ) {
@@ -62,6 +65,21 @@ object DeviceLayout {
             fold.bounds.top
         } else null
 
+        val pm = activity.packageManager
+        val uiModeType = activity.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK
+        val isVr = uiModeType == Configuration.UI_MODE_TYPE_VR_HEADSET
+        val isDeskMode = uiModeType == Configuration.UI_MODE_TYPE_DESK
+        val hasPcFeature = pm.hasSystemFeature(PackageManager.FEATURE_PC) ||
+            pm.hasSystemFeature("org.chromium.arc") ||
+            pm.hasSystemFeature("org.chromium.arc.device_management")
+        val hasDexFeature = pm.hasSystemFeature("com.sec.feature.desktopmode") && wDp >= 780f
+        val isX86Rom = Build.SUPPORTED_ABIS.any { it.contains("x86", ignoreCase = true) } &&
+            (wDp >= 720f || pm.hasSystemFeature("android.hardware.type.pc"))
+        val brandModel = "${Build.MANUFACTURER} ${Build.BRAND} ${Build.MODEL}".lowercase()
+        val isVrHardware = brandModel.contains("quest") || brandModel.contains("oculus") ||
+            brandModel.contains("pico") || brandModel.contains("vive") || brandModel.contains("magic leap")
+        val isDesktopEnv = hasPcFeature || isVr || isVrHardware || isDeskMode || hasDexFeature || isX86Rom
+
         val isExpanded = wDp >= 720f || vertHingePx != null
         return DeviceLayoutInfo(
             widthPx = wPx,
@@ -72,6 +90,7 @@ object DeviceLayout {
             isTabletOrUnfolded = wDp >= 600f || vertHingePx != null,
             isExpandedSplit = isExpanded,
             isLargeLaptop = wDp >= 900f,
+            isDesktopEnvironment = isDesktopEnv,
             hingeVerticalSplitPx = vertHingePx,
             hingeHorizontalSplitPx = horizHingePx
         )

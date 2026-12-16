@@ -76,7 +76,15 @@ private:
         CmdPaletteBtn,
         TabSelect,
         TabClose,
+        TabGroupPill,
         BookmarkChip,
+    };
+
+    struct TabGroupInfo {
+        std::string id;
+        std::wstring title;
+        uint32_t colorRgb = 0x3b82f6;
+        bool collapsed = false;
     };
 
     struct HitTarget {
@@ -154,6 +162,10 @@ private:
     void hideMediaPlayerPopover();
     void controlActiveMedia(const std::string& action, double volumeVal = 0.8);
     void triggerMediaDownloader();
+
+    TabGroupInfo* findGroupById(const std::string& id);
+    void createTabGroupForTab(uint64_t tabId);
+    void applyPopupGlass(HWND popupHwnd);
 
     void showOmniboxSuggestions();
     void hideOmniboxSuggestions();
@@ -267,9 +279,15 @@ private:
     bool m_hasSessionDownload = false;
     size_t m_lastDownloadCount = 0;
 
-    // Media Player Popover
+    // Media Player & Media Downloader Popover
     HWND m_mediaHwnd = nullptr;
     std::unique_ptr<WebKitTab> m_mediaTab;
+    uint64_t m_mediaTargetTabId = 0;
+
+    // Tab Groups & Async Omnibox Suggestions
+    std::vector<TabGroupInfo> m_tabGroups;
+    uint64_t m_omniQuerySeq = 0;
+    std::wstring m_lastOmniQuery;
 
     // Hanging Site Popover
     HWND m_hangHwnd = nullptr;

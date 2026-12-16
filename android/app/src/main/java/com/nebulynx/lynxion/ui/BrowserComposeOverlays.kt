@@ -17,6 +17,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -28,6 +29,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -50,6 +52,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kyant.backdrop.Backdrop
 import com.nebulynx.lynxion.R
+import com.nebulynx.lynxion.model.ActiveMediaInfo
+import com.nebulynx.lynxion.model.MediaStreamOption
+import com.nebulynx.lynxion.model.TabGroupRecord
 import com.nebulynx.lynxion.model.TabRecord
 import com.nebulynx.lynxion.model.ThemePalette
 import com.nebulynx.lynxion.storage.LynxionStorage
@@ -69,6 +74,8 @@ enum class ActiveBrowserSheet {
 fun TabGridOverlayCompose(
     visible: Boolean,
     tabs: List<TabRecord>,
+    tabGroups: List<TabGroupRecord>,
+    tabGroupsEnabled: Boolean,
     activeTabId: Long,
     columns: Int,
     cardHeightDp: Int,
@@ -78,12 +85,17 @@ fun TabGridOverlayCompose(
     onSelectTab: (TabRecord) -> Unit,
     onCloseTab: (TabRecord) -> Unit,
     onNewTab: (Boolean) -> Unit,
+    onCreateGroup: (Long?) -> Unit,
+    onToggleGroupCollapse: (String) -> Unit,
+    onCycleTabGroup: (Long) -> Unit,
     onDismiss: () -> Unit
 ) {
     AnimatedVisibility(
         visible = visible,
-        enter = fadeIn() + scaleIn(initialScale = 0.96f),
-        exit = fadeOut() + scaleOut(targetScale = 0.96f)
+        enter = fadeIn(animationSpec = LynxionSprings.Fluid) +
+            scaleIn(initialScale = 0.90f, animationSpec = spring(dampingRatio = 0.78f, stiffness = 360f)),
+        exit = fadeOut(animationSpec = LynxionSprings.Snappy) +
+            scaleOut(targetScale = 0.92f, animationSpec = spring(dampingRatio = 0.85f, stiffness = 460f))
     ) {
         val textPrimary = Color(palette.textPrimary)
         val textMuted = Color(palette.textMuted)
@@ -151,6 +163,58 @@ fun TabGridOverlayCompose(
                 }
             }
 
+            if (tabGroupsEnabled) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    LynxionLiquidPillButton(
+                        onClick = { onCreateGroup(activeTabId) },
+                        backdrop = backdrop,
+                        liquidGlass = liquidGlass,
+                        palette = palette,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text("+ New Group", color = accent, fontFamily = LynxionFont, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    tabGroups.forEach { grp ->
+                        val gCol = try { Color(android.graphics.Color.parseColor(grp.colorHex)) } catch (_: Exception) { accent }
+                        val cnt = tabs.count { it.groupId == grp.id }
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(gCol.copy(alpha = if (grp.collapsed) 0.14f else 0.24f))
+                                .border(1.dp, gCol.copy(alpha = 0.7f), CircleShape)
+                                .clickable { onToggleGroupCollapse(grp.id) }
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(gCol))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "${grp.name} ($cnt)${if (grp.collapsed) " · Collapsed" else ""}",
+                                color = textPrimary,
+                                fontFamily = LynxionFont,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+
+            val visibleTabs = remember(tabs.size, tabGroups, tabGroupsEnabled) {
+                if (!tabGroupsEnabled) tabs
+                else tabs.filter { t ->
+                    val grp = tabGroups.firstOrNull { it.id == t.groupId }
+                    grp == null || !grp.collapsed || t.id == activeTabId
+                }
+            }
+
             LazyVerticalGrid(
                 columns = GridCells.Fixed(columns.coerceAtLeast(2)),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
@@ -158,16 +222,20 @@ fun TabGridOverlayCompose(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                items(tabs, key = { it.id }) { tab ->
+                items(visibleTabs, key = { it.id }) { tab ->
+                    val grp = tabGroups.firstOrNull { it.id == tab.groupId }
                     TabGridCardItem(
                         tab = tab,
+                        group = grp,
+                        tabGroupsEnabled = tabGroupsEnabled,
                         isActive = tab.id == activeTabId,
                         heightDp = cardHeightDp,
                         backdrop = backdrop,
                         liquidGlass = liquidGlass,
                         palette = palette,
                         onSelect = { onSelectTab(tab) },
-                        onClose = { onCloseTab(tab) }
+                        onClose = { onCloseTab(tab) },
+                        onCycleGroup = { onCycleTabGroup(tab.id) }
                     )
                 }
             }
@@ -178,13 +246,16 @@ fun TabGridOverlayCompose(
 @Composable
 private fun TabGridCardItem(
     tab: TabRecord,
+    group: TabGroupRecord?,
+    tabGroupsEnabled: Boolean,
     isActive: Boolean,
     heightDp: Int,
     backdrop: Backdrop,
     liquidGlass: Boolean,
     palette: ThemePalette,
     onSelect: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onCycleGroup: () -> Unit
 ) {
     // Chrome swipe-to-close gesture on Tab Cards
     var dragOffsetX by remember(tab.id) { mutableFloatStateOf(0f) }
@@ -197,6 +268,9 @@ private fun TabGridCardItem(
     val tintOverride = if (tab.isPrivate) {
         if (liquidGlass) Color(0xCC1E152E) else Color(0xFF1B1528)
     } else Color.Unspecified
+    val grpColor = group?.let {
+        try { Color(android.graphics.Color.parseColor(it.colorHex)) } catch (_: Exception) { accent }
+    }
 
     Column(
         modifier = Modifier
@@ -216,7 +290,11 @@ private fun TabGridCardItem(
             }
             .lynxionGlassSurface(backdrop, liquidGlass, palette, cornerRadius = 18.dp, tintOverride = tintOverride)
             .then(
-                if (isActive) Modifier.border(2.2.dp, accent, RoundedCornerShape(18.dp)) else Modifier
+                if (isActive) {
+                    Modifier.border(2.2.dp, accent, RoundedCornerShape(18.dp))
+                } else if (grpColor != null) {
+                    Modifier.border(1.4.dp, grpColor.copy(alpha = 0.78f), RoundedCornerShape(18.dp))
+                } else Modifier
             )
             .clickable(onClick = onSelect)
             .padding(8.dp)
@@ -303,6 +381,28 @@ private fun TabGridCardItem(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            if (tabGroupsEnabled && (group != null || isActive)) {
+                val gCol = group?.let {
+                    try { Color(android.graphics.Color.parseColor(it.colorHex)) } catch (_: Exception) { Color(palette.accentColor) }
+                }
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp)
+                        .clip(CircleShape)
+                        .background(gCol?.copy(alpha = 0.85f) ?: Color(0x99282830))
+                        .clickable(onClick = onCycleGroup)
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = group?.name ?: "+ Group",
+                        color = Color.White,
+                        fontFamily = LynxionFont,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
         }
     }
 }
@@ -317,6 +417,8 @@ fun BrowserSheetsOverlay(
     storage: LynxionStorage,
     rev: Int,
     tabs: List<TabRecord>,
+    activeMedia: ActiveMediaInfo,
+    detectedMediaOptions: List<MediaStreamOption>,
     onDismiss: () -> Unit,
     onMutateSettings: () -> Unit,
     onCommand: (String) -> Unit,
@@ -326,7 +428,7 @@ fun BrowserSheetsOverlay(
     onMediaAction: (String) -> Unit
 ) {
     val showScrim = activeSheet != ActiveBrowserSheet.NONE
-    AnimatedVisibility(visible = showScrim, enter = fadeIn(), exit = fadeOut()) {
+    AnimatedVisibility(visible = showScrim, enter = fadeIn(LynxionSprings.Fluid), exit = fadeOut(LynxionSprings.Snappy)) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -346,8 +448,8 @@ fun BrowserSheetsOverlay(
         // 1. Shields Popup (Brave / uBO + Kyant0 LiquidToggle)
         AnimatedVisibility(
             visible = activeSheet == ActiveBrowserSheet.SHIELDS && tab != null,
-            enter = fadeIn() + slideInVertically { it / 4 } + scaleIn(initialScale = 0.94f),
-            exit = fadeOut() + slideOutVertically { it / 4 } + scaleOut(targetScale = 0.94f),
+            enter = fadeIn(LynxionSprings.Fluid) + slideInVertically { it / 4 } + scaleIn(initialScale = 0.90f, animationSpec = spring(dampingRatio = 0.74f, stiffness = 360f)),
+            exit = fadeOut(LynxionSprings.Snappy) + slideOutVertically { it / 4 } + scaleOut(targetScale = 0.92f),
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
             if (tab != null) {
@@ -358,8 +460,8 @@ fun BrowserSheetsOverlay(
         // 2. Hamburger Menu
         AnimatedVisibility(
             visible = activeSheet == ActiveBrowserSheet.MENU && tab != null,
-            enter = fadeIn() + slideInVertically { it / 4 } + scaleIn(initialScale = 0.94f),
-            exit = fadeOut() + slideOutVertically { it / 4 } + scaleOut(targetScale = 0.94f),
+            enter = fadeIn(LynxionSprings.Fluid) + slideInVertically { it / 4 } + scaleIn(initialScale = 0.90f, animationSpec = spring(dampingRatio = 0.74f, stiffness = 360f)),
+            exit = fadeOut(LynxionSprings.Snappy) + slideOutVertically { it / 4 } + scaleOut(targetScale = 0.92f),
             modifier = Modifier.align(Alignment.BottomEnd)
         ) {
             if (tab != null) {
@@ -370,8 +472,8 @@ fun BrowserSheetsOverlay(
         // 3. Arc Command Palette
         AnimatedVisibility(
             visible = activeSheet == ActiveBrowserSheet.COMMAND_PALETTE,
-            enter = fadeIn() + scaleIn(initialScale = 0.94f),
-            exit = fadeOut() + scaleOut(targetScale = 0.94f),
+            enter = fadeIn(LynxionSprings.Fluid) + scaleIn(initialScale = 0.90f, animationSpec = spring(dampingRatio = 0.76f, stiffness = 380f)),
+            exit = fadeOut(LynxionSprings.Snappy) + scaleOut(targetScale = 0.92f),
             modifier = Modifier.align(Alignment.Center)
         ) {
             CommandPaletteContent(backdrop, liquidGlass, palette, tabs, storage, onDismiss, onSelectTab, onNavigate, onCommand)
@@ -380,21 +482,21 @@ fun BrowserSheetsOverlay(
         // 4. Media Player Popup
         AnimatedVisibility(
             visible = activeSheet == ActiveBrowserSheet.MEDIA_PLAYER,
-            enter = fadeIn() + slideInVertically { it / 4 },
-            exit = fadeOut() + slideOutVertically { it / 4 },
+            enter = fadeIn(LynxionSprings.Fluid) + slideInVertically { it / 4 } + scaleIn(initialScale = 0.92f, animationSpec = spring(dampingRatio = 0.75f, stiffness = 360f)),
+            exit = fadeOut(LynxionSprings.Snappy) + slideOutVertically { it / 4 },
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
-            MediaPlayerSheetContent(backdrop, liquidGlass, palette, tab?.title ?: "Lynxion Media Player", onMediaAction)
+            MediaPlayerSheetContent(backdrop, liquidGlass, palette, tab?.title ?: "Lynxion Media Player", activeMedia, onMediaAction)
         }
 
         // 5. Media Downloader Sheet
         AnimatedVisibility(
             visible = activeSheet == ActiveBrowserSheet.MEDIA_DOWNLOADER,
-            enter = fadeIn() + slideInVertically { it / 4 },
-            exit = fadeOut() + slideOutVertically { it / 4 },
+            enter = fadeIn(LynxionSprings.Fluid) + slideInVertically { it / 4 } + scaleIn(initialScale = 0.92f, animationSpec = spring(dampingRatio = 0.75f, stiffness = 360f)),
+            exit = fadeOut(LynxionSprings.Snappy) + slideOutVertically { it / 4 },
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
-            MediaDownloaderSheetContent(backdrop, liquidGlass, palette, tab?.url ?: "", onDismiss, onDownloadUrl)
+            MediaDownloaderSheetContent(backdrop, liquidGlass, palette, tab?.url ?: "", detectedMediaOptions, onDismiss, onDownloadUrl)
         }
     }
 }
@@ -662,13 +764,31 @@ private fun MediaPlayerSheetContent(
     liquidGlass: Boolean,
     palette: ThemePalette,
     pageTitle: String,
+    activeMedia: ActiveMediaInfo,
     onMediaAction: (String) -> Unit
 ) {
     val ctx = LocalContext.current
     var streamUrl by remember { mutableStateOf("") }
-    var titleLabel by remember(pageTitle) { mutableStateOf(pageTitle.ifBlank { "Lynxion Media Player" }) }
-    var subLabel by remember { mutableStateOf("Controls active tab <video>/<audio> or plays a stream URL") }
+    var customTitle by remember { mutableStateOf("") }
+    var customSub by remember { mutableStateOf("") }
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
+
+    val resolvedTitle = customTitle.ifBlank {
+        activeMedia.title.ifBlank { pageTitle.ifBlank { "Lynxion Media Player" } }
+    }
+    val resolvedSub = customSub.ifBlank {
+        if (activeMedia.hasMedia) {
+            val status = if (activeMedia.playing) "Playing in tab" else "Paused in tab"
+            val fmt = { sec: Double ->
+                val s = sec.toInt().coerceAtLeast(0)
+                "${s / 60}:${String.format("%02d", s % 60)}"
+            }
+            if (activeMedia.duration > 0.5) "$status · ${fmt(activeMedia.currentTime)} / ${fmt(activeMedia.duration)}"
+            else "$status · ${activeMedia.sourceUrl.ifBlank { "Web Media" }}"
+        } else {
+            "Play video/audio in any tab or enter a stream URL below"
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -684,8 +804,17 @@ private fun MediaPlayerSheetContent(
             .clickable(enabled = false) {}
             .padding(18.dp)
     ) {
-        Text(titleLabel, color = Color(palette.textPrimary), fontFamily = LynxionFont, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(subLabel, color = Color(palette.textMuted), fontFamily = LynxionFont, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp))
+        Text(resolvedTitle, color = Color(palette.textPrimary), fontFamily = LynxionFont, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(resolvedSub, color = Color(palette.textMuted), fontFamily = LynxionFont, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp, bottom = 10.dp))
+        if (activeMedia.hasMedia && activeMedia.duration > 0.5) {
+            LinearProgressIndicator(
+                progress = { (activeMedia.currentTime / activeMedia.duration).toFloat().coerceIn(0f, 1f) },
+                color = Color(palette.accentColor),
+                trackColor = Color(palette.border),
+                modifier = Modifier.fillMaxWidth().height(3.dp).clip(CircleShape)
+            )
+            Spacer(Modifier.height(10.dp))
+        }
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
             LynxionLiquidPillButton({ onMediaAction("seekBack") }, backdrop, liquidGlass, palette) {
@@ -695,13 +824,14 @@ private fun MediaPlayerSheetContent(
                 val sp = player
                 if (sp != null) { if (sp.isPlaying) sp.pause() else sp.start() } else onMediaAction("toggle")
             }, backdrop, liquidGlass, palette, accentFilled = true) {
-                Text("Play / Pause", color = Color.White, fontFamily = LynxionFont, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                val lbl = if (player?.isPlaying == true || (player == null && activeMedia.playing)) "Pause" else "Play"
+                Text(lbl, color = Color.White, fontFamily = LynxionFont, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
             }
             LynxionLiquidPillButton({ onMediaAction("seekFwd") }, backdrop, liquidGlass, palette) {
                 Text("+10s", color = Color(palette.textPrimary), fontFamily = LynxionFont, fontSize = 13.5.sp)
             }
             LynxionLiquidPillButton({ onMediaAction("mute") }, backdrop, liquidGlass, palette) {
-                Text("Mute", color = Color(palette.textPrimary), fontFamily = LynxionFont, fontSize = 13.5.sp)
+                Text(if (activeMedia.muted) "Unmute" else "Mute", color = Color(palette.textPrimary), fontFamily = LynxionFont, fontSize = 13.5.sp)
             }
         }
 
@@ -719,8 +849,8 @@ private fun MediaPlayerSheetContent(
                         setOnPreparedListener { start() }
                         prepareAsync()
                     }
-                    titleLabel = u.substringAfterLast('/').ifBlank { "Live Stream" }
-                    subLabel = u
+                    customTitle = u.substringAfterLast('/').ifBlank { "Live Stream" }
+                    customSub = u
                 } catch (_: Exception) {
                     Toast.makeText(ctx, "Unable to play stream URL", Toast.LENGTH_SHORT).show()
                 }
@@ -742,22 +872,66 @@ private fun MediaDownloaderSheetContent(
     liquidGlass: Boolean,
     palette: ThemePalette,
     currentPageUrl: String,
+    detectedOptions: List<MediaStreamOption>,
     onDismiss: () -> Unit,
     onDownloadUrl: (String) -> Unit
 ) {
     val ctx = LocalContext.current
-    var urlInput by remember(currentPageUrl) { mutableStateOf(if (currentPageUrl.startsWith("http")) currentPageUrl else "") }
+    var urlInput by remember(currentPageUrl, detectedOptions) {
+        val firstDetected = detectedOptions.firstOrNull()?.url ?: ""
+        mutableStateOf(firstDetected.ifBlank { if (currentPageUrl.startsWith("http")) currentPageUrl else "" })
+    }
 
     Column(
         modifier = Modifier
-            .widthIn(max = 440.dp)
+            .widthIn(max = 460.dp)
             .fillMaxWidth()
             .lynxionGlassSurface(backdrop, liquidGlass, palette, cornerRadius = 24.dp, elevated = true)
             .clickable(enabled = false) {}
             .padding(18.dp)
     ) {
         Text("Lynxion Media Downloader", color = Color(palette.textPrimary), fontFamily = LynxionFont, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-        Text("Paste a direct video, audio, or media URL to download", color = Color(palette.textMuted), fontFamily = LynxionFont, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp, bottom = 12.dp))
+        Text(
+            if (detectedOptions.isNotEmpty()) "${detectedOptions.size} playable media stream(s) detected on tab — pick an option below:"
+            else "No direct video/audio streams detected yet; paste a direct URL below",
+            color = Color(palette.textMuted),
+            fontFamily = LynxionFont,
+            fontSize = 12.sp,
+            modifier = Modifier.padding(top = 4.dp, bottom = 10.dp)
+        )
+
+        if (detectedOptions.isNotEmpty()) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 180.dp)
+                    .padding(bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                items(detectedOptions) { opt ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(palette.surfaceElevated).copy(alpha = 0.72f))
+                            .border(0.7.dp, Color(palette.border), RoundedCornerShape(12.dp))
+                            .clickable {
+                                onDismiss()
+                                onDownloadUrl(opt.url)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(opt.label, color = Color(palette.textPrimary), fontFamily = LynxionFont, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(opt.url, color = Color(palette.textMuted), fontFamily = LynxionFont, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(opt.quality, color = Color(palette.accentColor), fontFamily = LynxionFont, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
 
         LynxionSearchField(urlInput, { urlInput = it }, "https://...", backdrop, liquidGlass, palette)
         Spacer(Modifier.height(10.dp))

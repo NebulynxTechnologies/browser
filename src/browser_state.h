@@ -9,7 +9,7 @@
 
 namespace lynxion {
 
-inline constexpr const char* kLynxionVersion = "0.1.0";
+inline constexpr const char* kLynxionVersion = "0.2.0";
 
 std::string wideToUtf8(const std::wstring& wide);
 std::wstring utf8ToWide(const std::string& utf8);
@@ -76,23 +76,30 @@ struct BrowserSettings {
     std::string customFilters;
     std::string shieldsPausedHosts; // comma/newline separated hosts with shields paused
 
-    // Experimental Chrome Extensions & Chrome Web Store
+    // Experimental Chrome & Firefox Extensions
     bool extensionsEnabled = false;
     bool chromeWebStoreSupport = false;
+    bool firefoxAddonsEnabled = false;
 
-    // Extra Features, New Experiments & Windows 11 Transparency (Disabled by default)
+    // Extra Features, New Experiments & Platform Transparency (Disabled by default)
     bool extraCommandPalette = false;
     bool extraSplitView = false;
     bool extraReaderView = false;
     std::string win11Transparency = "none"; // none | mica | tabbed
+    bool linuxTransparency = false;       // Linux GTK compositor transparency (Unavailable on Windows)
 
     bool drmSupport = false;
     bool multiEngineSwitching = false;
-    std::string browserEngine = "webkit"; // webkit | chromium
+    std::string browserEngine = "webkit"; // webkit | chromium | gecko
+    std::string siteEngineRules;          // host=engine (newline/comma separated, e.g. youtube.com=gecko)
     bool oneLineUi = false;
     bool mediaDownloader = false;
     bool mediaPlayerEnabled = false;
     bool accentTint = false;
+    bool liquidGlass = false;
+    bool tabGroupsEnabled = true;
+    bool searchSuggestions = true;
+    bool materialYou = false;             // Android-exclusive placeholder shown Unavailable on Desktop
     bool webExtensionsPerf = true;
 
     // Auto-updates & Encrypted Vault Autofill & New Tab Customization
@@ -187,9 +194,11 @@ public:
     void resetSettingsToDefaults();
     bool refreshEffectiveTheme();
 
-    // Per-site Shields pause helpers
+    // Per-site Shields & Web Engine helpers
     bool isHostShieldsPaused(const std::string& host) const;
     void setHostShieldsPaused(const std::string& host, bool paused);
+    std::string effectiveEngineForHost(const std::string& host) const;
+    void setSiteEngineRule(const std::string& host, const std::string& engine);
 
     // Session tabs
     std::vector<std::string> loadSavedSessionUrls() const;

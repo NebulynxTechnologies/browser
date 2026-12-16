@@ -191,7 +191,7 @@
   window.__lynxionMediaAction = function(action, val) {
     const els = Array.from(document.querySelectorAll("video, audio"));
     if (!els.length) return false;
-    const primary = els.find(el => !el.paused) || els[0];
+    const primary = els.find(el => !el.paused && !el.ended) || els.find(el => (el.currentTime || 0) > 0) || els[0];
     if (action === "toggle") {
       if (primary.paused) primary.play().catch(() => {});
       else primary.pause();
@@ -204,11 +204,62 @@
     } else if (action === "volume" && typeof val === "number") {
       primary.volume = Math.max(0, Math.min(1, val));
     }
+    try { window.__lynxionPushMediaSnapshot(); } catch (_) {}
     return true;
   };
 
+  window.__lynxionPushMediaSnapshot = function() {
+    const els = Array.from(document.querySelectorAll("video, audio"));
+    const primary = els.find(el => !el.paused && !el.ended) || els.find(el => (el.currentTime || 0) > 0) || els[0] || null;
+    if (!primary) return;
+    const msMeta = (navigator.mediaSession && navigator.mediaSession.metadata) ? navigator.mediaSession.metadata : null;
+    const msTitle = (msMeta && msMeta.title) ? (msMeta.artist ? (msMeta.title + " — " + msMeta.artist) : msMeta.title) : "";
+    const options = [];
+    const seen = new Set();
+    els.forEach((el, idx) => {
+      const isVid = el.tagName === "VIDEO";
+      const h = el.videoHeight || 0;
+      const q = isVid ? (h > 0 ? (h + "p") : "Video") : "Audio";
+      const cur = el.currentSrc || el.src || "";
+      if (cur && (cur.startsWith("http://") || cur.startsWith("https://")) && !seen.has(cur)) {
+        seen.add(cur);
+        options.push({ label: (isVid ? "Playing Video #" : "Audio #") + (idx + 1) + " (" + q + ")", url: cur, quality: q, kind: isVid ? "video" : "audio" });
+      }
+      el.querySelectorAll("source").forEach(s => {
+        if (s.src && (s.src.startsWith("http://") || s.src.startsWith("https://")) && !seen.has(s.src)) {
+          seen.add(s.src);
+          const sq = s.getAttribute("label") || s.getAttribute("res") || q;
+          options.push({ label: (isVid ? "Stream " : "Audio ") + String(sq), url: s.src, quality: String(sq), kind: isVid ? "video" : "audio" });
+        }
+      });
+    });
+    browser.runtime.sendNativeMessage(NATIVE_APP, {
+      type: "mediaSnapshot",
+      pageUrl: location.href,
+      hasMedia: true,
+      playing: !primary.paused && !primary.ended,
+      muted: !!primary.muted,
+      volume: typeof primary.volume === "number" ? primary.volume : 1,
+      currentTime: primary.currentTime || 0,
+      duration: Number.isFinite(primary.duration) ? primary.duration : 0,
+      title: msTitle || document.title || location.hostname || "Web Media",
+      sourceUrl: primary.currentSrc || primary.src || location.href,
+      options: options
+    }).catch(() => {});
+  };
+
+  document.addEventListener("play", () => { try { window.__lynxionPushMediaSnapshot(); } catch (_) {} }, true);
+  document.addEventListener("pause", () => { try { window.__lynxionPushMediaSnapshot(); } catch (_) {} }, true);
+  document.addEventListener("loadedmetadata", () => { try { window.__lynxionPushMediaSnapshot(); } catch (_) {} }, true);
+  setInterval(() => {
+    if (document.querySelector("video, audio")) {
+      try { window.__lynxionPushMediaSnapshot(); } catch (_) {}
+    }
+  }, 2500);
+
   // Extract downloadable media sources from active page for Media Downloader
   window.__lynxionExtractMedia = function() {
+    window.__lynxionPushMediaSnapshot();
     const found = new Set();
     document.querySelectorAll("video, audio, source").forEach(el => {
       const u = el.currentSrc || el.src;

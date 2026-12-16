@@ -21,6 +21,7 @@ struct ChromeExtension {
     std::string name;
     std::string version;
     std::string description;
+    std::string sourceType = "chrome"; // chrome | firefox
     int manifestVersion = 3;
     std::wstring folderPath;
     bool enabled = true;
@@ -40,9 +41,16 @@ public:
     const ChromeExtension* findById(const std::string& id) const;
 
     bool installUnpacked(const BrowserState& state, const std::wstring& folderPath, std::string& outError, std::string& outId);
+    bool installXpiPackage(const BrowserState& state, const std::wstring& xpiPath, std::string& outError, std::string& outId);
     static bool downloadAndExtractWebStoreCrx(
         const std::wstring& profileDir,
         const std::string& webStoreId,
+        std::wstring& outExtractDir,
+        std::string& outError);
+    static bool downloadAndExtractFirefoxXpi(
+        const std::wstring& profileDir,
+        const std::string& xpiUrl,
+        const std::string& slug,
         std::wstring& outExtractDir,
         std::string& outError);
     bool registerWebStoreFolder(
@@ -50,10 +58,18 @@ public:
         const std::string& webStoreId,
         const std::wstring& extractDir,
         std::string& outError,
-        std::string& outName);
+        std::string& outName,
+        const std::string& sourceType = "chrome");
     bool installFromWebStore(
         const BrowserState& state,
         const std::string& webStoreId,
+        std::string& outError,
+        std::string& outInstalledId,
+        std::string& outName);
+    bool installFromFirefoxAmo(
+        const BrowserState& state,
+        const std::string& xpiUrl,
+        const std::string& slug,
         std::string& outError,
         std::string& outInstalledId,
         std::string& outName);
@@ -84,7 +100,8 @@ private:
     std::vector<ChromeExtension> m_extensions;
 };
 
-// Opens a native Windows folder chooser for unpacked Chrome extensions
+// Opens a native Windows folder chooser for unpacked Chrome/Firefox extensions or .xpi packages
 std::wstring pickExtensionFolderDialog(HWND ownerHwnd);
+std::wstring pickXpiFileDialog(HWND ownerHwnd);
 
 } // namespace lynxion

@@ -1,5 +1,6 @@
 #include "browser_window.h"
 #include "assets.h"
+#include "gecko_tab.h"
 #include "lynxion_pages.h"
 
 #include <WebKit/WKPageFullScreenClient.h>
@@ -35,14 +36,53 @@ constexpr wchar_t kHangWindowClass[] = L"LynxionHangPopup";
 constexpr UINT WM_APP_DOWNLOAD_PING = WM_APP + 201;
 constexpr UINT WM_APP_CWS_INSTALL_DONE = WM_APP + 202;
 constexpr UINT WM_APP_UPDATE_RESULT = WM_APP + 203;
+constexpr UINT WM_APP_SEARCH_SUGGEST = WM_APP + 204;
 constexpr float kResizeBorderDip = 6.0f;
+
+struct SearchSuggestResult {
+    uint64_t seq = 0;
+    std::wstring query;
+    std::vector<std::wstring> terms;
+};
 
 struct CwsInstallResult {
     std::string storeId;
     std::wstring extractDir;
     std::string error;
+    std::string sourceType = "chrome";
     bool ok = false;
 };
+
+void applyOsWindowGlass(HWND hwnd, bool liquidGlass, const std::string& win11Transp, bool lightUi) {
+    if (!hwnd) return;
+    constexpr DWORD kImmersiveDarkMode = 20;
+    BOOL useDark = lightUi ? FALSE : TRUE;
+    DwmSetWindowAttribute(hwnd, kImmersiveDarkMode, &useDark, sizeof(useDark));
+
+    constexpr DWORD kSystemBackdropType = 38;
+    int backdrop = 1; // DWMSBT_NONE
+    if (liquidGlass) backdrop = 3; // DWMSBT_TRANSIENTWINDOW (Acrylic Liquid Glass blur)
+    else if (win11Transp == "mica") backdrop = 2; // DWMSBT_MAINWINDOW
+    else if (win11Transp == "tabbed") backdrop = 4; // DWMSBT_TABBEDWINDOW
+    DwmSetWindowAttribute(hwnd, kSystemBackdropType, &backdrop, sizeof(backdrop));
+
+    struct AccentPolicy { int AccentState; int AccentFlags; DWORD GradientColor; int AnimationId; };
+    struct WinCompAttrData { DWORD Attribute; PVOID Data; SIZE_T SizeOfData; };
+    using SetWinCompFn = BOOL(WINAPI*)(HWND, WinCompAttrData*);
+    static auto pSetWinComp = reinterpret_cast<SetWinCompFn>(
+        GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowCompositionAttribute"));
+    if (pSetWinComp) {
+        AccentPolicy pol{};
+        if (liquidGlass) {
+            pol.AccentState = 4; // ACCENT_ENABLE_ACRYLICBLURBEHIND
+            pol.GradientColor = lightUi ? 0x66F5F6FA : 0x7A18191D;
+        } else {
+            pol.AccentState = 0;
+        }
+        WinCompAttrData data{ 19, &pol, sizeof(pol) };
+        pSetWinComp(hwnd, &data);
+    }
+}
 
 struct UpdateCheckResult {
     bool checkedOk = false;
@@ -102,7 +142,13 @@ enum MenuCommandIds : int {
     kCmdViewSource,
     kCmdInspectElement,
     kCmdSaveImageAs,
+    kCmdNewTabGroup,
+    kCmdRemoveFromGroup,
+    kCmdEngineWebKit,
+    kCmdEngineChromium,
+    kCmdEngineGecko,
     kCmdDynamicBase = 3000,
+    kCmdGroupBase = 4000,
     kCmdWebContextBase = 5000,
 };
 
@@ -733,24 +779,43 @@ void BrowserWindow::applyUiThemeResources() {
     if (!m_hwnd) return;
     bool lightUi = m_state.settings().lightUi;
     const std::string& transp = m_state.settings().win11Transparency;
-    constexpr DWORD kImmersiveDarkMode = 20;
-    BOOL useDark = lightUi ? FALSE : TRUE;
-    DwmSetWindowAttribute(m_hwnd, kImmersiveDarkMode, &useDark, sizeof(useDark));
+    bool glass = m_state.settings().liquidGlass;
+    applyOsWindowGlass(m_hwnd, glass, transp, lightUi);
 
-    constexpr DWORD kSystemBackdropType = 38;
-    int backdrop = 1; // DWMSBT_NONE
-    if (transp == "mica") backdrop = 2; // DWMSBT_MAINWINDOW
-    else if (transp == "tabbed") backdrop = 4; // DWMSBT_TABBEDWINDOW
-    DwmSetWindowAttribute(m_hwnd, kSystemBackdropType, &backdrop, sizeof(backdrop));
-
-    MARGINS margins = (backdrop != 1) ? MARGINS{-1, -1, -1, -1} : MARGINS{0, 0, 1, 0};
+    bool useExtend = glass || (transp == "mica" || transp == "tabbed");
+    MARGINS margins = useExtend ? MARGINS{-1, -1, -1, -1} : MARGINS{0, 0, 1, 0};
     DwmExtendFrameIntoClientArea(m_hwnd, &margins);
 
     for (auto& t : m_tabs) t->applyBrowserTheme(lightUi);
     if (m_shieldsTab) m_shieldsTab->applyBrowserTheme(lightUi);
     if (m_downloadsTab) m_downloadsTab->applyBrowserTheme(lightUi);
+    if (m_mediaTab) m_mediaTab->applyBrowserTheme(lightUi);
     if (m_popupMenu) m_popupMenu->setAccentRgb(accentColorRgb(m_state.settings().accentColor, lightUi));
     if (m_searchEdit) InvalidateRect(m_searchEdit, nullptr, TRUE);
+    InvalidateRect(m_hwnd, nullptr, FALSE);
+}
+
+void BrowserWindow::applyPopupGlass(HWND popupHwnd) {
+    if (!popupHwnd) return;
+    applyOsWindowGlass(popupHwnd, m_state.settings().liquidGlass, m_state.settings().win11Transparency, m_state.settings().lightUi);
+}
+
+BrowserWindow::TabGroupInfo* BrowserWindow::findGroupById(const std::string& id) {
+    if (id.empty()) return nullptr;
+    for (auto& g : m_tabGroups) if (g.id == id) return &g;
+    return nullptr;
+}
+
+void BrowserWindow::createTabGroupForTab(uint64_t tabId) {
+    auto* t = findTabById(tabId);
+    if (!t) return;
+    static const uint32_t kGroupColors[] = { 0x3b82f6, 0xa855f7, 0xec4899, 0x10b981, 0xf97316, 0x06b6d4 };
+    size_t idx = m_tabGroups.size();
+    std::string gid = "grp_" + std::to_string(GetTickCount64()) + "_" + std::to_string(idx + 1);
+    std::wstring title = L"Group " + std::to_wstring(idx + 1);
+    m_tabGroups.push_back({gid, title, kGroupColors[idx % 6], false});
+    t->setGroupId(gid);
+    updateLayout();
     InvalidateRect(m_hwnd, nullptr, FALSE);
 }
 
@@ -1316,7 +1381,7 @@ LRESULT BrowserWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         std::unique_ptr<CwsInstallResult> res(reinterpret_cast<CwsInstallResult*>(lParam));
         if (res) {
             std::string name, err = res->error;
-            bool ok = res->ok && m_extensions.registerWebStoreFolder(m_state, res->storeId, res->extractDir, err, name);
+            bool ok = res->ok && m_extensions.registerWebStoreFolder(m_state, res->storeId, res->extractDir, err, name, res->sourceType);
             if (ok) {
                 m_state.settings().extensionsEnabled = true;
                 m_state.saveSettings();
@@ -1330,6 +1395,26 @@ LRESULT BrowserWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                     json::dump(json::Value(res->storeId), 0) + "," + (ok ? "true" : "false") + "," +
                     json::dump(json::Value(msg), 0) + ");");
             }
+        }
+        return 0;
+    }
+
+    case WM_APP_SEARCH_SUGGEST: {
+        std::unique_ptr<SearchSuggestResult> sr(reinterpret_cast<SearchSuggestResult*>(lParam));
+        if (sr && sr->seq == m_omniQuerySeq && !sr->terms.empty() &&
+            m_searchEdit && GetFocus() == m_searchEdit) {
+            for (const auto& term : sr->terms) {
+                std::string u = searchEngineUrlForQuery(m_state.settings().searchEngine, wideToUtf8(term));
+                std::wstring wu = utf8ToWide(u);
+                bool dup = false;
+                for (const auto& ex : m_omniSuggestions) {
+                    if (ex.title == term || ex.url == wu) { dup = true; break; }
+                }
+                if (!dup && m_omniSuggestions.size() < 7) {
+                    m_omniSuggestions.push_back({term, wu, L"Suggest"});
+                }
+            }
+            showOmniboxSuggestions();
         }
         return 0;
     }
@@ -1565,6 +1650,13 @@ LRESULT BrowserWindow::handleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
                 break;
             case HitZone::TabSelect: activateTabById(released.tabId); break;
             case HitZone::TabClose: closeTabById(released.tabId); break;
+            case HitZone::TabGroupPill:
+                if (released.extraIndex < m_tabGroups.size()) {
+                    m_tabGroups[released.extraIndex].collapsed = !m_tabGroups[released.extraIndex].collapsed;
+                    updateLayout();
+                    InvalidateRect(m_hwnd, nullptr, FALSE);
+                }
+                break;
             case HitZone::BookmarkChip:
                 if (released.extraIndex < m_state.bookmarks().size()) {
                     if (auto* t = activeTab()) t->loadUrl(m_state.bookmarks()[released.extraIndex].url);
@@ -1911,9 +2003,24 @@ void BrowserWindow::updateLayout() {
         };
 
         for (const auto& t : m_tabs) buildTabSlot(t.get(), true);
+        std::string lastRenderedGroup;
         for (const auto& t : m_tabs) {
             if (t->isPinned()) continue;
             if (spl && t.get() == spl) continue; // placed right beside active tab in combined split capsule!
+            const std::string& gid = t->groupId();
+            TabGroupInfo* grp = (!gid.empty() && m_state.settings().tabGroupsEnabled) ? findGroupById(gid) : nullptr;
+            if (grp && gid != lastRenderedGroup) {
+                lastRenderedGroup = gid;
+                size_t gIdx = static_cast<size_t>(grp - m_tabGroups.data());
+                float gw = std::clamp(static_cast<float>(grp->title.size()) * 6.8f + 16.0f, 36.0f, 76.0f);
+                D2D1_RECT_F gr = D2D1::RectF(tabX, tabRowCenterY - tabH * 0.44f, tabX + gw, tabRowCenterY + tabH * 0.44f);
+                m_hitTargets.push_back({HitZone::TabGroupPill, gr, 0, gIdx});
+                tabX += gw + 4.0f;
+            }
+            if (!grp) lastRenderedGroup.clear();
+            if (grp && grp->collapsed && !(act && act->id() == t->id())) {
+                continue;
+            }
             bool attachedSplit = (spl && act && t.get() == act);
             buildTabSlot(t.get(), false, attachedSplit);
             if (attachedSplit) buildTabSlot(spl, false, false);
@@ -2078,7 +2185,8 @@ void BrowserWindow::onPaint() {
     bool lightUi = m_state.settings().lightUi;
     bool vert = m_state.settings().verticalTabs;
     const std::string& transp = m_state.settings().win11Transparency;
-    bool hasBackdrop = (transp == "mica" || transp == "tabbed");
+    bool glass = m_state.settings().liquidGlass;
+    bool hasBackdrop = glass || (transp == "mica" || transp == "tabbed");
     UiPalette pal = getPalette(lightUi, m_state.settings().accentColor, m_state.settings().accentTint, m_incognito);
     if (m_animOpenTabId != 0) updateLayout();
     float wDip = m_clientWidth / dpiScale();
@@ -2088,12 +2196,12 @@ void BrowserWindow::onPaint() {
     m_renderTarget->BeginDraw();
     m_renderTarget->Clear(D2D1::ColorF(0, 0.0f));
 
-    D2D1_COLOR_F headerFill = hasBackdrop
-        ? D2D1::ColorF(pal.headerBg.r, pal.headerBg.g, pal.headerBg.b, lightUi ? 0.36f : 0.34f)
-        : pal.headerBg;
-    D2D1_COLOR_F railFill = hasBackdrop
-        ? D2D1::ColorF(pal.railBg.r, pal.railBg.g, pal.railBg.b, lightUi ? 0.28f : 0.26f)
-        : pal.railBg;
+    D2D1_COLOR_F headerFill = glass
+        ? D2D1::ColorF(pal.headerBg.r, pal.headerBg.g, pal.headerBg.b, lightUi ? 0.42f : 0.42f)
+        : (hasBackdrop ? D2D1::ColorF(pal.headerBg.r, pal.headerBg.g, pal.headerBg.b, lightUi ? 0.36f : 0.34f) : pal.headerBg);
+    D2D1_COLOR_F railFill = glass
+        ? D2D1::ColorF(pal.railBg.r, pal.railBg.g, pal.railBg.b, lightUi ? 0.36f : 0.34f)
+        : (hasBackdrop ? D2D1::ColorF(pal.railBg.r, pal.railBg.g, pal.railBg.b, lightUi ? 0.28f : 0.26f) : pal.railBg);
 
     ID2D1SolidColorBrush* brush = nullptr;
     m_renderTarget->CreateSolidColorBrush(headerFill, &brush);
@@ -2242,6 +2350,39 @@ void BrowserWindow::onPaint() {
             if ((isActive && !animSliding) || (m_splitTabId != 0 && m_splitTabId == t.tabId)) {
                 brush->SetColor((m_splitTabId != 0 && m_splitTabId == t.tabId) ? pal.accent : pal.tabActiveBorder);
                 m_renderTarget->DrawRoundedRectangle(rr, brush, 1.0f);
+            } else if (glass) {
+                brush->SetColor(D2D1::ColorF(1.0f, 1.0f, 1.0f, lightUi ? 0.30f : 0.14f));
+                m_renderTarget->DrawRoundedRectangle(rr, brush, 0.85f);
+            }
+            if (const WebKitTab* gTab = findTabById(t.tabId)) {
+                if (TabGroupInfo* grp = findGroupById(gTab->groupId())) {
+                    D2D1_COLOR_F gc = rgb(
+                        static_cast<uint8_t>((grp->colorRgb >> 16) & 0xFF),
+                        static_cast<uint8_t>((grp->colorRgb >> 8) & 0xFF),
+                        static_cast<uint8_t>(grp->colorRgb & 0xFF), 0.92f);
+                    brush->SetColor(gc);
+                    m_renderTarget->FillRoundedRectangle(
+                        D2D1::RoundedRect(D2D1::RectF(t.rect.left + 6.0f, t.rect.bottom - 2.2f, t.rect.right - 6.0f, t.rect.bottom - 0.3f), 1.0f, 1.0f),
+                        brush);
+                }
+            }
+        }
+
+        for (const auto& t : m_hitTargets) {
+            if (t.zone != HitZone::TabGroupPill || t.extraIndex >= m_tabGroups.size()) continue;
+            const auto& grp = m_tabGroups[t.extraIndex];
+            D2D1_COLOR_F gc = rgb(
+                static_cast<uint8_t>((grp.colorRgb >> 16) & 0xFF),
+                static_cast<uint8_t>((grp.colorRgb >> 8) & 0xFF),
+                static_cast<uint8_t>(grp.colorRgb & 0xFF), 0.24f);
+            brush->SetColor(gc);
+            D2D1_ROUNDED_RECT grr = D2D1::RoundedRect(t.rect, 6.0f, 6.0f);
+            m_renderTarget->FillRoundedRectangle(grr, brush);
+            brush->SetColor(D2D1::ColorF(gc.r, gc.g, gc.b, 0.90f));
+            m_renderTarget->DrawRoundedRectangle(grr, brush, 1.0f);
+            if (m_smallTextFormat) {
+                brush->SetColor(pal.textPrimary);
+                m_renderTarget->DrawTextW(grp.title.c_str(), static_cast<UINT32>(grp.title.size()), m_smallTextFormat, t.rect, brush);
             }
         }
 
@@ -2763,6 +2904,32 @@ void BrowserWindow::showTabContextMenu(uint64_t tabId, POINT screenPt) {
     }
     items.push_back({kCmdDuplicateTab, L"Duplicate Tab", L"", false, true, false});
     items.push_back({kCmdReload, L"Reload Tab", L"Ctrl+R", false, true, false});
+        if (m_state.settings().tabGroupsEnabled) {
+        items.push_back({0, L"", L"", true, false, false});
+        items.push_back({kCmdNewTabGroup, L"Add Tab to New Group", L"", false, true, false});
+        for (size_t gi = 0; gi < m_tabGroups.size(); ++gi) {
+            CustomMenuItem git;
+            git.id = kCmdGroupBase + static_cast<int>(gi);
+            git.label = L"Add to Group: " + m_tabGroups[gi].title;
+            git.checked = (target->groupId() == m_tabGroups[gi].id);
+            git.hasAccentDot = true;
+            git.accentRgb = m_tabGroups[gi].colorRgb;
+            items.push_back(std::move(git));
+        }
+        if (!target->groupId().empty()) {
+            items.push_back({kCmdRemoveFromGroup, L"Remove from Group", L"", false, true, false});
+        }
+    }
+    if (m_state.settings().multiEngineSwitching) {
+        std::string host = FaviconCache::hostFromUrl(wideToUtf8(target->url()));
+        if (!host.empty()) {
+            std::string curEng = m_state.effectiveEngineForHost(host);
+            items.push_back({0, L"", L"", true, false, false});
+            items.push_back({kCmdEngineWebKit, L"Site Engine: WebKit", L"", false, true, curEng == "webkit"});
+            items.push_back({kCmdEngineChromium, L"Site Engine: Chromium", L"", false, ChromiumView::isAvailable(), curEng == "chromium"});
+            items.push_back({kCmdEngineGecko, L"Site Engine: Gecko", L"", false, true, curEng == "gecko"});
+        }
+    }
     items.push_back({0, L"", L"", true, false, false});
     items.push_back({kCmdCloseOtherTabs, L"Close Other Tabs", L"", false, m_tabs.size() > 1, false});
     items.push_back({kCmdCloseTab, L"Close Tab", L"Ctrl+W", false, true, false});
@@ -2772,6 +2939,24 @@ void BrowserWindow::showTabContextMenu(uint64_t tabId, POINT screenPt) {
         switch (cmd) {
         case kCmdPinTab:
             if (t) { t->setPinned(!t->isPinned()); updateLayout(); InvalidateRect(m_hwnd, nullptr, FALSE); }
+            break;
+        case kCmdNewTabGroup:
+            createTabGroupForTab(tabId);
+            break;
+        case kCmdRemoveFromGroup:
+            if (t) { t->setGroupId(""); updateLayout(); InvalidateRect(m_hwnd, nullptr, FALSE); }
+            break;
+        case kCmdEngineWebKit:
+        case kCmdEngineChromium:
+        case kCmdEngineGecko:
+            if (t) {
+                std::string host = FaviconCache::hostFromUrl(wideToUtf8(t->url()));
+                std::string eng = (cmd == kCmdEngineGecko) ? "gecko" : (cmd == kCmdEngineChromium ? "chromium" : "webkit");
+                if (!host.empty()) {
+                    m_state.setSiteEngineRule(host, eng);
+                    t->loadUrl(wideToUtf8(t->url()));
+                }
+            }
             break;
         case kCmdToggleSplit:
             if (t && activeTab() && activeTab()->id() != t->id()) {
@@ -2802,7 +2987,16 @@ void BrowserWindow::showTabContextMenu(uint64_t tabId, POINT screenPt) {
         case kCmdCloseTab:
             closeTabById(tabId);
             break;
-        default: break;
+        default:
+            if (cmd >= kCmdGroupBase && t) {
+                size_t gi = static_cast<size_t>(cmd - kCmdGroupBase);
+                if (gi < m_tabGroups.size()) {
+                    t->setGroupId(m_tabGroups[gi].id);
+                    updateLayout();
+                    InvalidateRect(m_hwnd, nullptr, FALSE);
+                }
+            }
+            break;
         }
     });
 }
@@ -3132,7 +3326,7 @@ void BrowserWindow::populateCommandPalette(const std::wstring& filter) {
     addItem(L"Bookmarks", L"", "url:lynxion://bookmarks");
     addItem(L"History", L"Ctrl+H", "url:lynxion://history");
     addItem(L"Downloads", L"Ctrl+J", "url:lynxion://downloads");
-    addItem(L"About Nebulynx Lynxion v0.1.0", L"", "url:lynxion://about");
+    addItem(L"About Nebulynx Lynxion v0.2.0", L"", "url:lynxion://about");
 
     for (const auto& t : m_tabs) {
         addItem(L"Tab: " + t->title(), L"Switch", "tab:" + std::to_string(t->id()));
@@ -3529,6 +3723,66 @@ void BrowserWindow::populateOmniboxSuggestions(const std::wstring& query) {
             addSug(utf8ToWide(lbl), utf8ToWide(rurl), L"Lynxion");
         }
     }
+
+    // Async Live Search Engine Suggestions (when typed query doesn't look like a URL)
+    uint64_t seq = ++m_omniQuerySeq;
+    m_lastOmniQuery = query;
+    bool looksUrl = (qUtf8.find("://") != std::string::npos || qUtf8.find('.') != std::string::npos);
+    if (m_state.settings().searchSuggestions && !m_incognito && qUtf8.size() >= 2 && !looksUrl) {
+        HWND mainHwnd = m_hwnd;
+        std::wstring wQueryCopy = query;
+        std::thread([mainHwnd, seq, qUtf8, wQueryCopy]() {
+            auto* res = new SearchSuggestResult();
+            res->seq = seq;
+            res->query = wQueryCopy;
+
+            std::string enc;
+            for (unsigned char c : qUtf8) {
+                if (std::isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~') enc.push_back(static_cast<char>(c));
+                else if (c == ' ') enc.push_back('+');
+                else {
+                    char b[4];
+                    snprintf(b, sizeof(b), "%%%02X", c);
+                    enc += b;
+                }
+            }
+            std::wstring path = L"/ac/?q=" + utf8ToWide(enc) + L"&type=list";
+            HINTERNET hSes = WinHttpOpen(L"Lynxion/0.2.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
+            if (hSes) {
+                WinHttpSetTimeouts(hSes, 1500, 1500, 2000, 2500);
+                if (HINTERNET hCon = WinHttpConnect(hSes, L"duckduckgo.com", INTERNET_DEFAULT_HTTPS_PORT, 0)) {
+                    if (HINTERNET hReq = WinHttpOpenRequest(hCon, L"GET", path.c_str(), nullptr, nullptr, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE)) {
+                        std::string body;
+                        if (WinHttpSendRequest(hReq, nullptr, 0, nullptr, 0, 0, 0) && WinHttpReceiveResponse(hReq, nullptr)) {
+                            DWORD avail = 0;
+                            while (WinHttpQueryDataAvailable(hReq, &avail) && avail > 0 && body.size() < 65536) {
+                                std::string chunk(avail, '\0');
+                                DWORD read = 0;
+                                if (!WinHttpReadData(hReq, chunk.data(), avail, &read) || read == 0) break;
+                                body.append(chunk.data(), read);
+                            }
+                        }
+                        json::Value arr;
+                        if (!body.empty() && json::parse(body, arr) && arr.isArray() && arr.asArray().size() >= 2 &&
+                            arr.asArray()[1].isArray()) {
+                            for (const auto& sItem : arr.asArray()[1].asArray()) {
+                                if (sItem.isString() && !sItem.asString().empty()) {
+                                    res->terms.push_back(utf8ToWide(sItem.asString()));
+                                    if (res->terms.size() >= 4) break;
+                                }
+                            }
+                        }
+                        WinHttpCloseHandle(hReq);
+                    }
+                    WinHttpCloseHandle(hCon);
+                }
+                WinHttpCloseHandle(hSes);
+            }
+            if (!IsWindow(mainHwnd) || !PostMessageW(mainHwnd, WM_APP_SEARCH_SUGGEST, 0, reinterpret_cast<LPARAM>(res))) {
+                delete res;
+            }
+        }).detach();
+    }
 }
 
 void BrowserWindow::showOmniboxSuggestions() {
@@ -3639,8 +3893,8 @@ void BrowserWindow::showMediaPlayerPopover() {
     hideDownloadsPopover();
 
     float s = dpiScale();
-    int w = static_cast<int>(std::lround(330.0f * s));
-    int h = static_cast<int>(std::lround(268.0f * s));
+    int w = static_cast<int>(std::lround(340.0f * s));
+    int h = static_cast<int>(std::lround(284.0f * s));
 
     POINT anchor{};
     bool found = false;
@@ -3670,22 +3924,53 @@ void BrowserWindow::showMediaPlayerPopover() {
         DwmSetWindowAttribute(m_mediaHwnd, kCornerPrefAttr, &kRoundCorner, sizeof(kRoundCorner));
         WKPageConfigurationRef conf = m_engine->createPageConfiguration();
         m_mediaTab = std::make_unique<WebKitTab>(
-            999996, m_mediaHwnd, m_engine.get(), conf, RECT{0, 0, w, h}, s, this);
+            999996, m_mediaHwnd, m_engine.get(), conf, RECT{0, 0, w, h}, s, this, true);
         WKRelease(conf);
     }
-    constexpr DWORD kImmersiveDarkMode = 20;
-    BOOL useDark = m_state.settings().lightUi ? FALSE : TRUE;
-    DwmSetWindowAttribute(m_mediaHwnd, kImmersiveDarkMode, &useDark, sizeof(useDark));
+    applyPopupGlass(m_mediaHwnd);
 
     SetWindowPos(m_mediaHwnd, HWND_TOPMOST, x, y, w, h, SWP_SHOWWINDOW);
-    if (m_mediaTab) {
+    auto showWithState = [this, w, h](const std::string& title, const std::string& src, bool playing, double ct, double dur, bool muted, double vol) {
+        if (!m_mediaTab) return;
         m_mediaTab->setBounds(RECT{0, 0, w, h});
-        m_mediaTab->setScaleFactor(s);
-        std::string title = activeTab() ? wideToUtf8(activeTab()->title()) : "";
-        std::string url = activeTab() ? wideToUtf8(activeTab()->url()) : "";
-        m_mediaTab->loadRawHtml(buildMediaPlayerPopupHtml(m_state, title, url, false), L"lynxion://media-popup", L"Media Player");
+        m_mediaTab->setScaleFactor(dpiScale());
+        m_mediaTab->loadRawHtml(
+            buildMediaPlayerPopupHtml(m_state, title, src, playing, ct, dur, muted, vol),
+            L"lynxion://media-popup", L"Media Player");
         m_mediaTab->show(RECT{0, 0, w, h});
         m_mediaTab->applyBrowserTheme(m_state.settings().lightUi);
+    };
+
+    WebKitTab* targetTab = activeTab();
+    m_mediaTargetTabId = targetTab ? targetTab->id() : 0;
+    std::string initTitle = targetTab ? wideToUtf8(targetTab->title()) : "";
+    std::string initUrl = targetTab ? wideToUtf8(targetTab->url()) : "";
+    showWithState(initTitle, initUrl, false, 0.0, 0.0, false, 0.8);
+
+    // Inspect active tab first, and also scan other tabs to detect whichever tab has playing media
+    for (const auto& t : m_tabs) {
+        uint64_t tid = t->id();
+        t->evalJs("window.__lynxionMediaQuery ? window.__lynxionMediaQuery('status') : ''",
+            [this, tid, showWithState](const std::string& rawJson) {
+                json::Value info;
+                if (!rawJson.empty() && json::parse(rawJson, info) && info.isObject() &&
+                    info.get("hasMedia") && info.get("hasMedia")->asBool(false)) {
+                    bool playing = info.get("playing") && info.get("playing")->asBool(false);
+                    if (playing || m_mediaTargetTabId == 0 || m_mediaTargetTabId == tid) {
+                        m_mediaTargetTabId = tid;
+                        std::string tt = info.get("title") ? info.get("title")->asString() : "";
+                        std::string vs = info.get("videoSrc") ? info.get("videoSrc")->asString() : "";
+                        if (vs.empty() && info.get("host")) vs = info.get("host")->asString();
+                        double ct = info.get("currentTime") ? info.get("currentTime")->asNumber(0.0) : 0.0;
+                        double dur = info.get("duration") ? info.get("duration")->asNumber(0.0) : 0.0;
+                        bool mut = info.get("muted") ? info.get("muted")->asBool(false) : false;
+                        double vol = info.get("volume") ? info.get("volume")->asNumber(0.8) : 0.8;
+                        if (m_mediaHwnd && IsWindowVisible(m_mediaHwnd)) {
+                            showWithState(tt, vs, playing, ct, dur, mut, vol);
+                        }
+                    }
+                }
+            });
     }
     SetForegroundWindow(m_mediaHwnd);
 }
@@ -3695,19 +3980,20 @@ void BrowserWindow::hideMediaPlayerPopover() {
 }
 
 void BrowserWindow::controlActiveMedia(const std::string& action, double volumeVal) {
-    auto* tab = activeTab();
+    WebKitTab* tab = findTabById(m_mediaTargetTabId);
+    if (!tab) tab = activeTab();
     if (!tab) return;
     std::string js;
     if (action == "toggle") {
         js = "if(window.__lynxionMediaQuery) window.__lynxionMediaQuery('toggle'); else { const m=document.querySelector('video,audio'); if(m) (m.paused?m.play():m.pause()); }";
     } else if (action == "seekBack") {
-        js = "document.querySelectorAll('video,audio').forEach(m=>{try{m.currentTime=Math.max(0,m.currentTime-10);}catch(e){}});";
+        js = "if(window.__lynxionMediaQuery) window.__lynxionMediaQuery('back'); else document.querySelectorAll('video,audio').forEach(m=>{try{m.currentTime=Math.max(0,m.currentTime-10);}catch(e){}});";
     } else if (action == "seekFwd") {
-        js = "document.querySelectorAll('video,audio').forEach(m=>{try{m.currentTime+=10;}catch(e){}});";
+        js = "if(window.__lynxionMediaQuery) window.__lynxionMediaQuery('fwd'); else document.querySelectorAll('video,audio').forEach(m=>{try{m.currentTime+=10;}catch(e){}});";
     } else if (action == "mute") {
-        js = "document.querySelectorAll('video,audio').forEach(m=>{try{m.muted=!m.muted;}catch(e){}});";
+        js = "if(window.__lynxionMediaQuery) window.__lynxionMediaQuery('mute'); else document.querySelectorAll('video,audio').forEach(m=>{try{m.muted=!m.muted;}catch(e){}});";
     } else if (action == "volume") {
-        js = "document.querySelectorAll('video,audio').forEach(m=>{try{m.volume=" + std::to_string(std::clamp(volumeVal, 0.0, 1.0)) + ";}catch(e){}});";
+        js = "if(window.__lynxionMediaQuery) window.__lynxionMediaQuery('volume'," + std::to_string(std::clamp(volumeVal, 0.0, 1.0)) + "); else document.querySelectorAll('video,audio').forEach(m=>{try{m.volume=" + std::to_string(std::clamp(volumeVal, 0.0, 1.0)) + ";}catch(e){}});";
     } else if (action == "openPopup") {
         showMediaPlayerPopover();
         return;
@@ -3717,18 +4003,73 @@ void BrowserWindow::controlActiveMedia(const std::string& action, double volumeV
 
 void BrowserWindow::triggerMediaDownloader() {
     auto* tab = activeTab();
-    if (!tab) return;
+    if (!tab || !m_engine) return;
+    hideShieldsPopover();
+    hideDownloadsPopover();
+
     std::string pageUrl = wideToUtf8(tab->url());
-    HWND mainHwnd = m_hwnd;
-    tab->evalJs("(() => { const v = document.querySelector('video source, video, audio source, audio'); return v ? (v.currentSrc || v.src || '') : ''; })()",
-        [this, pageUrl, mainHwnd](const std::string& directMedia) {
-            ParallelDownloader::startMediaDownload(
-                &m_state,
-                pageUrl,
-                directMedia,
-                [mainHwnd]() { if (IsWindow(mainHwnd)) PostMessageW(mainHwnd, WM_APP_DOWNLOAD_PING, 0, 0); },
-                [](const std::wstring&) {});
+    std::string pageTitle = wideToUtf8(tab->title());
+    float s = dpiScale();
+    int w = static_cast<int>(std::lround(350.0f * s));
+    int h = static_cast<int>(std::lround(300.0f * s));
+
+    POINT anchor{};
+    bool found = false;
+    for (const auto& t : m_hitTargets) {
+        if (t.zone == HitZone::MediaDownloadBtn || t.zone == HitZone::Adblock) {
+            anchor.x = static_cast<LONG>(std::lround(t.rect.right * s));
+            anchor.y = static_cast<LONG>(std::lround((t.rect.bottom + 6.0f) * s));
+            found = true;
+            if (t.zone == HitZone::MediaDownloadBtn) break;
+        }
+    }
+    if (!found) {
+        anchor.x = static_cast<LONG>(std::lround((m_clientWidth / s - 140.0f) * s));
+        anchor.y = static_cast<LONG>(std::lround(44.0f * s));
+    }
+    ClientToScreen(m_hwnd, &anchor);
+    int x = anchor.x - w;
+    int y = anchor.y;
+
+    if (!m_mediaHwnd) {
+        m_mediaHwnd = CreateWindowExW(
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW, kMediaWindowClass, L"Lynxion Media Downloader",
+            WS_POPUP | WS_CLIPCHILDREN, x, y, w, h, m_hwnd, nullptr, m_hInstance, nullptr);
+        SetWindowLongPtrW(m_mediaHwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+        constexpr DWORD kCornerPrefAttr = 33;
+        constexpr DWORD kRoundCorner = 2;
+        DwmSetWindowAttribute(m_mediaHwnd, kCornerPrefAttr, &kRoundCorner, sizeof(kRoundCorner));
+        WKPageConfigurationRef conf = m_engine->createPageConfiguration();
+        m_mediaTab = std::make_unique<WebKitTab>(
+            999996, m_mediaHwnd, m_engine.get(), conf, RECT{0, 0, w, h}, s, this, true);
+        WKRelease(conf);
+    }
+    applyPopupGlass(m_mediaHwnd);
+    SetWindowPos(m_mediaHwnd, HWND_TOPMOST, x, y, w, h, SWP_SHOWWINDOW);
+
+    tab->evalJs("window.__lynxionExtractMediaList ? window.__lynxionExtractMediaList() : ''",
+        [this, pageTitle, pageUrl, w, h](const std::string& raw) {
+            if (!m_mediaTab) return;
+            std::string optsJson = "[]";
+            std::string titleUse = pageTitle;
+            json::Value parsed;
+            if (!raw.empty() && json::parse(raw, parsed) && parsed.isObject()) {
+                if (const auto* pt = parsed.get("pageTitle"); pt && pt->isString() && !pt->asString().empty()) {
+                    titleUse = pt->asString();
+                }
+                if (const auto* opts = parsed.get("options"); opts && opts->isArray()) {
+                    optsJson = json::dump(*opts, 0);
+                }
+            }
+            m_mediaTab->setBounds(RECT{0, 0, w, h});
+            m_mediaTab->setScaleFactor(dpiScale());
+            m_mediaTab->loadRawHtml(
+                buildMediaDownloaderPopupHtml(m_state, titleUse, pageUrl, optsJson),
+                L"lynxion://media-downloader", L"Media Downloader");
+            m_mediaTab->show(RECT{0, 0, w, h});
+            m_mediaTab->applyBrowserTheme(m_state.settings().lightUi);
         });
+    SetForegroundWindow(m_mediaHwnd);
 }
 
 void BrowserWindow::openNewIncognitoWindow() {
@@ -3822,7 +4163,7 @@ void BrowserWindow::checkForUpdatesAsync(bool autoLaunchUpdater) {
         auto* out = new UpdateCheckResult();
         out->autoLaunch = autoLaunchUpdater;
 
-        HINTERNET hSes = WinHttpOpen(L"Lynxion/0.1.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+        HINTERNET hSes = WinHttpOpen(L"Lynxion/0.2.0", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
         if (hSes) {
             WinHttpSetTimeouts(hSes, 4000, 5000, 5000, 10000);
             HINTERNET hCon = WinHttpConnect(hSes, L"api.github.com", INTERNET_DEFAULT_HTTPS_PORT, 0);
@@ -4145,6 +4486,7 @@ void BrowserWindow::onBridgeMessage(
                 else if (k == "shieldsPausedHosts") s.shieldsPausedHosts = v.asString(s.shieldsPausedHosts);
                 else if (k == "extensionsEnabled") s.extensionsEnabled = v.asBool(s.extensionsEnabled);
                 else if (k == "chromeWebStoreSupport") s.chromeWebStoreSupport = v.asBool(s.chromeWebStoreSupport);
+                else if (k == "firefoxAddonsEnabled") s.firefoxAddonsEnabled = v.asBool(s.firefoxAddonsEnabled);
                 else if (k == "extraCommandPalette") s.extraCommandPalette = v.asBool(s.extraCommandPalette);
                 else if (k == "extraSplitView") s.extraSplitView = v.asBool(s.extraSplitView);
                 else if (k == "extraReaderView") s.extraReaderView = v.asBool(s.extraReaderView);
@@ -4152,10 +4494,14 @@ void BrowserWindow::onBridgeMessage(
                 else if (k == "drmSupport") s.drmSupport = v.asBool(s.drmSupport);
                 else if (k == "multiEngineSwitching") s.multiEngineSwitching = v.asBool(s.multiEngineSwitching);
                 else if (k == "browserEngine") s.browserEngine = v.asString(s.browserEngine);
+                else if (k == "siteEngineRules") s.siteEngineRules = v.asString(s.siteEngineRules);
                 else if (k == "oneLineUi") s.oneLineUi = v.asBool(s.oneLineUi);
                 else if (k == "mediaDownloader") s.mediaDownloader = v.asBool(s.mediaDownloader);
                 else if (k == "mediaPlayerEnabled") s.mediaPlayerEnabled = v.asBool(s.mediaPlayerEnabled);
                 else if (k == "accentTint") s.accentTint = v.asBool(s.accentTint);
+                else if (k == "liquidGlass") s.liquidGlass = v.asBool(s.liquidGlass);
+                else if (k == "tabGroupsEnabled") s.tabGroupsEnabled = v.asBool(s.tabGroupsEnabled);
+                else if (k == "searchSuggestions") s.searchSuggestions = v.asBool(s.searchSuggestions);
                 else if (k == "webExtensionsPerf") s.webExtensionsPerf = v.asBool(s.webExtensionsPerf);
                 else if (k == "autoUpdateEnabled") s.autoUpdateEnabled = v.asBool(s.autoUpdateEnabled);
                 else if (k == "savePasswords") s.savePasswords = v.asBool(s.savePasswords);
@@ -4248,6 +4594,40 @@ void BrowserWindow::onBridgeMessage(
         auto snap = m_state.toStateSnapshotJson();
         snap["extensions"] = m_extensions.toJson();
         finishReply(json::dump(snap, 0));
+        return;
+    }
+
+    if (type == "pickAndInstallXpi") {
+        std::wstring xpiPath = pickXpiFileDialog(m_hwnd);
+        if (!xpiPath.empty()) {
+            std::string err, outId;
+            if (m_extensions.installXpiPackage(m_state, xpiPath, err, outId) && m_engine) {
+                m_engine->applySettingsAndRebuildScripts();
+            } else if (!err.empty()) {
+                MessageBoxW(m_hwnd, utf8ToWide(err).c_str(), L"Firefox Add-on (.xpi)", MB_OK | MB_ICONWARNING);
+            }
+        }
+        auto snap = m_state.toStateSnapshotJson();
+        snap["extensions"] = m_extensions.toJson();
+        finishReply(json::dump(snap, 0));
+        return;
+    }
+
+    if (type == "installFirefoxAddon") {
+        std::string xpiUrl = payload.get("xpiUrl") ? payload.get("xpiUrl")->asString() : "";
+        std::string slug = payload.get("slug") ? payload.get("slug")->asString() : "addon";
+        std::wstring profileDir = m_state.activeProfileDir();
+        HWND hwnd = m_hwnd;
+        std::thread([hwnd, profileDir, xpiUrl, slug]() {
+            auto* res = new CwsInstallResult();
+            res->storeId = slug;
+            res->sourceType = "firefox";
+            res->ok = ExtensionManager::downloadAndExtractFirefoxXpi(profileDir, xpiUrl, slug, res->extractDir, res->error);
+            if (!IsWindow(hwnd) || !PostMessageW(hwnd, WM_APP_CWS_INSTALL_DONE, 0, reinterpret_cast<LPARAM>(res))) {
+                delete res;
+            }
+        }).detach();
+        finishReply("{\"pending\":true}");
         return;
     }
 
@@ -4526,6 +4906,24 @@ void BrowserWindow::onBridgeMessage(
 
     if (type == "runMediaDownload") {
         triggerMediaDownloader();
+        finishReply("ok");
+        return;
+    }
+
+    if (type == "downloadSelectedMedia") {
+        std::string selUrl = payload.get("url") ? payload.get("url")->asString() : "";
+        std::string pUrl = payload.get("pageUrl") ? payload.get("pageUrl")->asString() : "";
+        std::string kind = payload.get("kind") ? payload.get("kind")->asString() : "direct";
+        hideMediaPlayerPopover();
+        HWND mainHwnd = m_hwnd;
+        std::string fmt = (kind.rfind("ytdlp", 0) == 0) ? kind : "direct";
+        ParallelDownloader::startMediaDownload(
+            &m_state,
+            pUrl.empty() ? selUrl : pUrl,
+            selUrl,
+            [mainHwnd]() { if (IsWindow(mainHwnd)) PostMessageW(mainHwnd, WM_APP_DOWNLOAD_PING, 0, 0); },
+            [](const std::wstring&) {},
+            fmt);
         finishReply("ok");
         return;
     }

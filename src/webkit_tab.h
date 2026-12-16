@@ -129,6 +129,9 @@ public:
     void evalJs(const std::string& js, std::function<void(std::string)> cb = {});
     void fetchMainFrameSource(std::function<void(std::string)> cb);
     bool isUsingChromium() const { return m_chromium != nullptr; }
+    bool isUsingGecko() const { return m_activeEngine == "gecko"; }
+    const std::string& activeEngine() const { return m_activeEngine; }
+    void applyEngineForUrl(const std::string& utf8Url);
     bool isResponsive() const { return m_responsive; }
 
     void show(const RECT& bounds);
@@ -148,6 +151,8 @@ public:
 
     bool isPinned() const { return m_pinned; }
     void setPinned(bool p) { m_pinned = p; }
+    const std::string& groupId() const { return m_groupId; }
+    void setGroupId(const std::string& gid) { m_groupId = gid; }
     uint64_t blockedCount() const { return m_blockedCount; }
     void addBlockedHit() { m_blockedCount++; }
 
@@ -207,9 +212,14 @@ private:
     WebKitEngine* m_engine = nullptr;
     TabEventSink* m_sink = nullptr;
     WKViewRef m_view = nullptr;
+    WKPageConfigurationRef m_config = nullptr;
     std::unique_ptr<ChromiumView> m_chromium;
     std::shared_ptr<std::atomic<bool>> m_alive = std::make_shared<std::atomic<bool>>(true);
 
+    std::string m_activeEngine = "webkit"; // webkit | chromium | gecko
+    std::string m_groupId;
+    bool m_isShown = false;
+    RECT m_lastBounds{};
     std::wstring m_title = L"New Tab";
     std::wstring m_url;
     std::wstring m_internalUrl;

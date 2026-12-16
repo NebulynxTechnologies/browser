@@ -1,7 +1,12 @@
 package com.nebulynx.lynxion.model
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.os.Build
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.ui.graphics.toArgb
 import org.mozilla.geckoview.GeckoSession
 
 data class LynxionSettings(
@@ -65,6 +70,11 @@ data class LynxionSettings(
     var drmSupport: Boolean = false,
     var desktopModeDefault: Boolean = false,
     var extensionsEnabled: Boolean = false,
+    var firefoxAddonsWip: Boolean = true,
+    var materialYouColors: Boolean = false,
+    var searchSuggestionsEnabled: Boolean = true,
+    var tabGroupsEnabled: Boolean = true,
+    var desktopUiInDesktopEnv: Boolean = true,
     var remoteDebugging: Boolean = false,
     var tabGridColumns: Int = 2,
     var autoUpdateEnabled: Boolean = true
@@ -112,6 +122,31 @@ data class SavedAddress(
     val email: String
 )
 
+data class TabGroupRecord(
+    val id: String,
+    var name: String,
+    var colorHex: String = "#3B82F6",
+    var collapsed: Boolean = false
+)
+
+data class MediaStreamOption(
+    val label: String,
+    val url: String,
+    val quality: String,
+    val kind: String
+)
+
+data class ActiveMediaInfo(
+    val hasMedia: Boolean = false,
+    val playing: Boolean = false,
+    val muted: Boolean = false,
+    val volume: Double = 0.85,
+    val currentTime: Double = 0.0,
+    val duration: Double = 0.0,
+    val title: String = "",
+    val sourceUrl: String = ""
+)
+
 data class TabRecord(
     val id: Long,
     val session: GeckoSession,
@@ -124,6 +159,7 @@ data class TabRecord(
     var progress: Int = 0,
     var blockedCount: Int = 0,
     var desktopMode: Boolean = false,
+    var groupId: String? = null,
     var thumbnail: Bitmap? = null
 )
 
@@ -140,7 +176,7 @@ data class ThemePalette(
 )
 
 object LynxionTheme {
-    const val VERSION = "0.1.0"
+    const val VERSION = "0.2.0"
     const val STAGE_LABEL = "Alpha"
     const val COPYRIGHT = "Copyright © 2022 - 2027 Nebulynx Technologies. All rights reserved."
     const val GITHUB_RELEASES_API = "https://api.github.com/repos/NebulynxTechnologies/browser/releases/latest"
@@ -157,7 +193,23 @@ object LynxionTheme {
         else -> Color.parseColor("#3B82F6") to "#3B82F6"
     }
 
-    fun palette(light: Boolean, settings: LynxionSettings): ThemePalette {
+    fun palette(light: Boolean, settings: LynxionSettings, context: Context? = null): ThemePalette {
+        if (settings.materialYouColors && context != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val scheme = if (light) dynamicLightColorScheme(context) else dynamicDarkColorScheme(context)
+            val accInt = scheme.primary.toArgb()
+            val accHex = String.format("#%06X", 0xFFFFFF and accInt)
+            return ThemePalette(
+                light = light,
+                accentColor = accInt,
+                accentHex = accHex,
+                bgPrimary = scheme.background.toArgb(),
+                surface = scheme.surface.toArgb(),
+                surfaceElevated = scheme.surfaceVariant.toArgb(),
+                border = scheme.outline.toArgb(),
+                textPrimary = scheme.onBackground.toArgb(),
+                textMuted = scheme.onSurfaceVariant.toArgb()
+            )
+        }
         val (accInt, accHex) = resolveAccent(settings.accentColor)
         return if (light) {
             val bg = if (settings.accentTint) tintColor(Color.parseColor("#F4F4F6"), accInt, 0.08f) else Color.parseColor("#F4F4F6")

@@ -455,17 +455,24 @@ void BrowserState::loadProfileData() {
 
             m_settings.extensionsEnabled = b("extensionsEnabled", false);
             m_settings.chromeWebStoreSupport = b("chromeWebStoreSupport", false);
+            m_settings.firefoxAddonsEnabled = b("firefoxAddonsEnabled", false);
             m_settings.extraCommandPalette = b("extraCommandPalette", false);
             m_settings.extraSplitView = b("extraSplitView", false);
             m_settings.extraReaderView = b("extraReaderView", false);
             m_settings.win11Transparency = s("win11Transparency", "none");
+            m_settings.linuxTransparency = b("linuxTransparency", false);
             m_settings.drmSupport = b("drmSupport", false);
             m_settings.multiEngineSwitching = b("multiEngineSwitching", false);
             m_settings.browserEngine = s("browserEngine", "webkit");
+            m_settings.siteEngineRules = s("siteEngineRules", "");
             m_settings.oneLineUi = b("oneLineUi", false);
             m_settings.mediaDownloader = b("mediaDownloader", false);
             m_settings.mediaPlayerEnabled = b("mediaPlayerEnabled", false);
             m_settings.accentTint = b("accentTint", false);
+            m_settings.liquidGlass = b("liquidGlass", false);
+            m_settings.tabGroupsEnabled = b("tabGroupsEnabled", true);
+            m_settings.searchSuggestions = b("searchSuggestions", true);
+            m_settings.materialYou = b("materialYou", false);
             m_settings.webExtensionsPerf = b("webExtensionsPerf", true);
             m_settings.autoUpdateEnabled = b("autoUpdateEnabled", true);
             m_settings.savePasswords = b("savePasswords", true);
@@ -597,17 +604,24 @@ void BrowserState::saveSettings() {
 
     doc["extensionsEnabled"] = m_settings.extensionsEnabled;
     doc["chromeWebStoreSupport"] = m_settings.chromeWebStoreSupport;
+    doc["firefoxAddonsEnabled"] = m_settings.firefoxAddonsEnabled;
     doc["extraCommandPalette"] = m_settings.extraCommandPalette;
     doc["extraSplitView"] = m_settings.extraSplitView;
     doc["extraReaderView"] = m_settings.extraReaderView;
     doc["win11Transparency"] = m_settings.win11Transparency;
+    doc["linuxTransparency"] = m_settings.linuxTransparency;
     doc["drmSupport"] = m_settings.drmSupport;
     doc["multiEngineSwitching"] = m_settings.multiEngineSwitching;
     doc["browserEngine"] = m_settings.browserEngine;
+    doc["siteEngineRules"] = m_settings.siteEngineRules;
     doc["oneLineUi"] = m_settings.oneLineUi;
     doc["mediaDownloader"] = m_settings.mediaDownloader;
     doc["mediaPlayerEnabled"] = m_settings.mediaPlayerEnabled;
     doc["accentTint"] = m_settings.accentTint;
+    doc["liquidGlass"] = m_settings.liquidGlass;
+    doc["tabGroupsEnabled"] = m_settings.tabGroupsEnabled;
+    doc["searchSuggestions"] = m_settings.searchSuggestions;
+    doc["materialYou"] = m_settings.materialYou;
     doc["webExtensionsPerf"] = m_settings.webExtensionsPerf;
     doc["autoUpdateEnabled"] = m_settings.autoUpdateEnabled;
     doc["savePasswords"] = m_settings.savePasswords;
@@ -783,6 +797,79 @@ void BrowserState::setHostShieldsPaused(const std::string& host, bool paused) {
         joined += hosts[i];
     }
     m_settings.shieldsPausedHosts = joined;
+    saveSettings();
+}
+
+std::string BrowserState::effectiveEngineForHost(const std::string& host) const {
+    std::string fallback = m_settings.browserEngine;
+    if (fallback != "webkit" && fallback != "chromium" && fallback != "gecko") fallback = "webkit";
+    if (!m_settings.multiEngineSwitching) return "webkit";
+    if (host.empty() || m_settings.siteEngineRules.empty()) return fallback;
+
+    std::string lowHost = toLowerCopy(host);
+    if (lowHost.rfind("www.", 0) == 0) lowHost = lowHost.substr(4);
+
+    std::istringstream iss(m_settings.siteEngineRules);
+    std::string line;
+    while (std::getline(iss, line)) {
+        std::istringstream cs(line);
+        std::string item;
+        while (std::getline(cs, item, ',')) {
+            size_t eq = item.find('=');
+            if (eq == std::string::npos) continue;
+            std::string h = toLowerCopy(item.substr(0, eq));
+            std::string eng = toLowerCopy(item.substr(eq + 1));
+            auto trim = [](std::string& str) {
+                while (!str.empty() && std::isspace(static_cast<unsigned char>(str.front()))) str.erase(str.begin());
+                while (!str.empty() && std::isspace(static_cast<unsigned char>(str.back()))) str.pop_back();
+            };
+            trim(h);
+            trim(eng);
+            if (h.rfind("www.", 0) == 0) h = h.substr(4);
+            if (h.empty() || (eng != "webkit" && eng != "chromium" && eng != "gecko")) continue;
+            if (lowHost == h || (lowHost.size() > h.size() &&
+                lowHost.compare(lowHost.size() - h.size(), h.size(), h) == 0 &&
+                lowHost[lowHost.size() - h.size() - 1] == '.')) {
+                return eng;
+            }
+        }
+    }
+    return fallback;
+}
+
+void BrowserState::setSiteEngineRule(const std::string& host, const std::string& engine) {
+    std::string h = toLowerCopy(host);
+    if (h.rfind("www.", 0) == 0) h = h.substr(4);
+    if (h.empty()) return;
+    std::string eng = toLowerCopy(engine);
+    if (eng != "webkit" && eng != "chromium" && eng != "gecko" && eng != "default") return;
+
+    std::vector<std::string> rules;
+    std::istringstream iss(m_settings.siteEngineRules);
+    std::string line;
+    while (std::getline(iss, line)) {
+        std::istringstream cs(line);
+        std::string item;
+        while (std::getline(cs, item, ',')) {
+            while (!item.empty() && std::isspace(static_cast<unsigned char>(item.front()))) item.erase(item.begin());
+            while (!item.empty() && std::isspace(static_cast<unsigned char>(item.back()))) item.pop_back();
+            if (item.empty()) continue;
+            size_t eq = item.find('=');
+            if (eq == std::string::npos) continue;
+            std::string eh = toLowerCopy(item.substr(0, eq));
+            if (eh.rfind("www.", 0) == 0) eh = eh.substr(4);
+            if (eh != h) rules.push_back(item);
+        }
+    }
+    if (eng != "default") {
+        rules.push_back(h + "=" + eng);
+    }
+    std::string joined;
+    for (size_t i = 0; i < rules.size(); ++i) {
+        if (i > 0) joined.push_back('\n');
+        joined += rules[i];
+    }
+    m_settings.siteEngineRules = joined;
     saveSettings();
 }
 
@@ -1015,17 +1102,24 @@ json::Value BrowserState::toStateSnapshotJson() const {
 
     s["extensionsEnabled"] = m_settings.extensionsEnabled;
     s["chromeWebStoreSupport"] = m_settings.chromeWebStoreSupport;
+    s["firefoxAddonsEnabled"] = m_settings.firefoxAddonsEnabled;
     s["extraCommandPalette"] = m_settings.extraCommandPalette;
     s["extraSplitView"] = m_settings.extraSplitView;
     s["extraReaderView"] = m_settings.extraReaderView;
     s["win11Transparency"] = m_settings.win11Transparency;
+    s["linuxTransparency"] = m_settings.linuxTransparency;
     s["drmSupport"] = m_settings.drmSupport;
     s["multiEngineSwitching"] = m_settings.multiEngineSwitching;
     s["browserEngine"] = m_settings.browserEngine;
+    s["siteEngineRules"] = m_settings.siteEngineRules;
     s["oneLineUi"] = m_settings.oneLineUi;
     s["mediaDownloader"] = m_settings.mediaDownloader;
     s["mediaPlayerEnabled"] = m_settings.mediaPlayerEnabled;
     s["accentTint"] = m_settings.accentTint;
+    s["liquidGlass"] = m_settings.liquidGlass;
+    s["tabGroupsEnabled"] = m_settings.tabGroupsEnabled;
+    s["searchSuggestions"] = m_settings.searchSuggestions;
+    s["materialYou"] = m_settings.materialYou;
     s["webExtensionsPerf"] = m_settings.webExtensionsPerf;
     s["autoUpdateEnabled"] = m_settings.autoUpdateEnabled;
     s["savePasswords"] = m_settings.savePasswords;

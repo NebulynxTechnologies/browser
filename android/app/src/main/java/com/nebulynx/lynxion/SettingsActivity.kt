@@ -16,18 +16,24 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -53,6 +59,9 @@ import com.nebulynx.lynxion.model.LynxionTheme
 import com.nebulynx.lynxion.model.ThemePalette
 import com.nebulynx.lynxion.storage.LynxionStorage
 import com.nebulynx.lynxion.ui.*
+import com.nebulynx.lynxion.updater.AppUpdater
+import com.nebulynx.lynxion.updater.ReleaseUpdateInfo
+import java.io.File
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.mozilla.geckoview.StorageController
@@ -149,10 +158,11 @@ class SettingsActivity : AppCompatActivity() {
         "history" -> "History"
         "languages" -> "Languages"
         "accessibility" -> "Accessibility"
-        "extensions" -> "Extensions"
+        "extensions" -> "Firefox Add-ons (WIP)"
         "experiments" -> "Experiments"
         "system" -> "System"
         "reset" -> "Reset Settings"
+        "updating" -> "App Update"
         "about" -> "About Lynxion"
         else -> "Settings"
     }
@@ -177,7 +187,7 @@ class SettingsActivity : AppCompatActivity() {
         val dev = remember(config, layoutInfoState) { DeviceLayout.measure(this, layoutInfoState) }
 
         val triggerTick = rev
-        val pal = LynxionTheme.palette(isLightTheme(), storage.settings)
+        val pal = LynxionTheme.palette(isLightTheme(), storage.settings, this)
         val glass = storage.settings.liquidGlass
         val accent = Color(pal.accentColor)
         val textPrimary = Color(pal.textPrimary)
@@ -328,7 +338,10 @@ class SettingsActivity : AppCompatActivity() {
                         ) {
                             AnimatedContent(
                                 targetState = detailRoute,
-                                transitionSpec = { (fadeIn() + slideInHorizontally { it / 16 }) togetherWith (fadeOut() + slideOutHorizontally { -it / 24 }) },
+                                transitionSpec = {
+                                    (fadeIn(LynxionSprings.Fluid) + slideInHorizontally { it / 14 } + scaleIn(initialScale = 0.96f)) togetherWith
+                                        (fadeOut(LynxionSprings.Snappy) + slideOutHorizontally { -it / 22 } + scaleOut(targetScale = 0.98f))
+                                },
                                 label = "splitDetail"
                             ) { r ->
                                 Column(
@@ -344,14 +357,16 @@ class SettingsActivity : AppCompatActivity() {
                         }
                     }
                 } else {
-                    // Phone Single-Column Drill-Down with iOS Horizontal Slide Animation
+                    // Phone Single-Column Drill-Down with iOS 27 Fluid Spring Depth Transitions
                     AnimatedContent(
                         targetState = currentRoute,
                         transitionSpec = {
                             if (navDir >= 0) {
-                                (slideInHorizontally { it / 3 } + fadeIn()) togetherWith (slideOutHorizontally { -it / 4 } + fadeOut())
+                                (slideInHorizontally(spring(dampingRatio = 0.80f, stiffness = 360f)) { it / 3 } + fadeIn(LynxionSprings.Fluid) + scaleIn(initialScale = 0.96f)) togetherWith
+                                    (slideOutHorizontally(spring(dampingRatio = 0.85f, stiffness = 420f)) { -it / 5 } + fadeOut(LynxionSprings.Snappy) + scaleOut(targetScale = 0.97f))
                             } else {
-                                (slideInHorizontally { -it / 3 } + fadeIn()) togetherWith (slideOutHorizontally { it / 3 } + fadeOut())
+                                (slideInHorizontally(spring(dampingRatio = 0.80f, stiffness = 360f)) { -it / 3 } + fadeIn(LynxionSprings.Fluid) + scaleIn(initialScale = 0.97f)) togetherWith
+                                    (slideOutHorizontally(spring(dampingRatio = 0.85f, stiffness = 420f)) { it / 3 } + fadeOut(LynxionSprings.Snappy) + scaleOut(targetScale = 0.96f))
                             }
                         },
                         modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -479,10 +494,8 @@ class SettingsActivity : AppCompatActivity() {
             LynxionSettingsNavRow("History", null, "${storage.history.size}", R.drawable.ic_set_history, pal, isSplit && selectedRoute == "history", true, { onSelect("history") })
             LynxionSettingsNavRow("Downloads", null, "${storage.downloads.size}", R.drawable.ic_set_downloads, pal, false, true, { onSelect("downloads") })
             LynxionSettingsNavRow("Languages", null, s.preferredLanguage, R.drawable.ic_set_languages, pal, isSplit && selectedRoute == "languages", true, { onSelect("languages") })
-            LynxionSettingsNavRow("Accessibility", null, "${(s.defaultPageZoom * 100).toInt()}%", R.drawable.ic_set_accessibility, pal, isSplit && selectedRoute == "accessibility", s.extensionsEnabled, { onSelect("accessibility") })
-            if (s.extensionsEnabled) {
-                LynxionSettingsNavRow("Extensions", null, "Active", R.drawable.ic_set_extensions, pal, isSplit && selectedRoute == "extensions", false, { onSelect("extensions") })
-            }
+            LynxionSettingsNavRow("Accessibility", null, "${(s.defaultPageZoom * 100).toInt()}%", R.drawable.ic_set_accessibility, pal, isSplit && selectedRoute == "accessibility", true, { onSelect("accessibility") })
+            LynxionSettingsNavRow("Extensions & Add-ons", null, "WIP", R.drawable.ic_set_extensions, pal, isSplit && selectedRoute == "extensions", false, { onSelect("extensions") })
         }
 
         LynxionSectionLabel("SYSTEM", pal)
@@ -523,9 +536,7 @@ class SettingsActivity : AppCompatActivity() {
             SettingsSearchEntry("Reset Settings", "Restore all preferences to defaults", "reset", R.drawable.ic_set_reset),
             SettingsSearchEntry("About Nebulynx Lynxion", "Version ${LynxionTheme.VERSION} · ${LynxionTheme.STAGE_LABEL}", "about", R.drawable.ic_set_about)
         )
-        if (storage.settings.extensionsEnabled) {
-            all.add(SettingsSearchEntry("Extensions", "Built-in Lynxion Shields Engine", "extensions", R.drawable.ic_set_extensions))
-        }
+        all.add(SettingsSearchEntry("Extensions & Firefox Add-ons", "Work in Progress support for Firefox Add-ons", "extensions", R.drawable.ic_set_extensions))
         val filtered = all.filter { it.title.lowercase().contains(query) || it.subtitle.lowercase().contains(query) }
 
         LynxionSectionLabel("RESULTS", pal)
@@ -615,6 +626,10 @@ class SettingsActivity : AppCompatActivity() {
                     engines.forEachIndexed { i, e ->
                         LynxionSettingsChoiceRow(e, s.searchEngine == e, pal, showDivider = i != engines.lastIndex) { saveToggle { s.searchEngine = e } }
                     }
+                }
+                LynxionSectionLabel("OMNIBOX SUGGESTIONS", pal)
+                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+                    LynxionSettingsToggleRow("Live Search Suggestions", "Fetch search autocomplete suggestions as you type in the Omnibox", s.searchSuggestionsEnabled, { saveToggle { s.searchSuggestionsEnabled = it } }, backdrop, liquidGlass, pal, false)
                 }
             }
 
@@ -850,29 +865,67 @@ class SettingsActivity : AppCompatActivity() {
             }
 
             "extensions" -> {
-                LynxionSectionLabel("BUILT-IN GECKO WEBEXTENSIONS", pal)
-                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp).padding(16.dp)) {
-                    Text("Lynxion Shields Engine (Active)", color = Color(pal.textPrimary), fontFamily = LynxionFont, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(4.dp))
-                    Text("Manifest V2 webRequest blocker, cosmetic CSS hiding, LibreWolf RFP, Reader View & Media Bridge.", color = Color(pal.textMuted), fontFamily = LynxionFont, fontSize = 12.5.sp)
+                LynxionSectionLabel("FIREFOX ADD-ONS (GECKO)", pal)
+                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp).padding(18.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color(pal.accentColor).copy(alpha = 0.16f))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text("WORK IN PROGRESS", color = Color(pal.accentColor), fontFamily = LynxionFont, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text("Work in Progress support for Firefox Addons", color = Color(pal.textPrimary), fontFamily = LynxionFont, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Chrome extensions (.crx / Chrome Web Store) are disabled on Android. Native GeckoView Firefox Add-ons (.xpi) and addons.mozilla.org integration are actively under construction for upcoming Lynxion releases.",
+                        color = Color(pal.textMuted),
+                        fontFamily = LynxionFont,
+                        fontSize = 13.sp
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "Active built-in protection: Lynxion Shields WebExtension (uBlock / Brave / Opera blocking, cosmetic CSS filtering, and LibreWolf RFP).",
+                        color = Color(pal.textMuted),
+                        fontFamily = LynxionFont,
+                        fontSize = 12.sp
+                    )
                 }
             }
 
             "experiments" -> {
-                LynxionSectionLabel("TAB GRID & LAYOUT", pal)
+                val android12Plus = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                LynxionSectionLabel("TAB GRID & WORKSPACE", pal)
                 Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
                     LynxionSettingsChoiceRow("2-Column Tab Grid", s.tabGridColumns == 2, pal, showDivider = true) { saveToggle { s.tabGridColumns = 2 } }
                     LynxionSettingsChoiceRow("3-Column Compact Tab Grid", s.tabGridColumns == 3, pal, showDivider = false) { saveToggle { s.tabGridColumns = 3 } }
                 }
-                LynxionSectionLabel("FEATURE FLAGS", pal)
+                LynxionSectionLabel("AVAILABLE ON ANDROID", pal)
                 Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+                    LynxionSettingsToggleRow(
+                        if (android12Plus) "Material You Dynamic Colors (Available)" else "Material You Colors (Unavailable < Android 12)",
+                        if (android12Plus) "Android-exclusive: derive UI accent, surfaces, and glass tints from your system wallpaper" else "Requires Android 12+ System Monet API",
+                        if (android12Plus) s.materialYouColors else false,
+                        { if (android12Plus) saveToggle { s.materialYouColors = it } },
+                        backdrop, liquidGlass, pal, true
+                    )
+                    LynxionSettingsToggleRow("Tab Groups (Available)", "Create color-coded, collapsible groups in the Tab Grid & Desktop strip", s.tabGroupsEnabled, { saveToggle { s.tabGroupsEnabled = it } }, backdrop, liquidGlass, pal, true)
+                    LynxionSettingsToggleRow("Live Search Suggestions (Available)", "Instant search engine autocomplete inside the Omnibox", s.searchSuggestionsEnabled, { saveToggle { s.searchSuggestionsEnabled = it } }, backdrop, liquidGlass, pal, true)
+                    LynxionSettingsToggleRow("Desktop Environment UI (Available)", "Show Desktop tab bar & header strictly on DeX, ChromeOS, Android x86 & VR headsets", s.desktopUiInDesktopEnv, { saveToggle { s.desktopUiInDesktopEnv = it } }, backdrop, liquidGlass, pal, true)
                     LynxionSettingsToggleRow("Extra Features (Arc Command Palette)", "Quick command switcher accessible from menu & Ctrl+K", s.extraCommandPalette, { saveToggle { s.extraCommandPalette = it } }, backdrop, liquidGlass, pal, true)
                     LynxionSettingsToggleRow("Extra Features (Reader View)", "Distraction-free article reader from Menu", s.readerViewExperiment, { saveToggle { s.readerViewExperiment = it } }, backdrop, liquidGlass, pal, true)
-                    LynxionSettingsToggleRow("Media Player (Popup + New Tab Card)", "Floating media controller & New Tab audio controls", s.mediaPlayerEnabled, { saveToggle { s.mediaPlayerEnabled = it } }, backdrop, liquidGlass, pal, true)
-                    LynxionSettingsToggleRow("Media Downloader", "Extract and download page audio/video streams", s.mediaDownloader, { saveToggle { s.mediaDownloader = it } }, backdrop, liquidGlass, pal, true)
+                    LynxionSettingsToggleRow("Media Player (Popup + New Tab Card)", "Detect playing tab audio/video & New Tab controls", s.mediaPlayerEnabled, { saveToggle { s.mediaPlayerEnabled = it } }, backdrop, liquidGlass, pal, true)
+                    LynxionSettingsToggleRow("Media Downloader", "Detect streams on active tabs with selectable download options", s.mediaDownloader, { saveToggle { s.mediaDownloader = it } }, backdrop, liquidGlass, pal, true)
                     LynxionSettingsToggleRow("DRM Support (EME / Widevine)", "Enable protected DRM playback in GeckoView", s.drmSupport, { saveToggle { s.drmSupport = it } }, backdrop, liquidGlass, pal, true)
                     LynxionSettingsToggleRow("Desktop Mode Default", "Load desktop sites by default on new tabs", s.desktopModeDefault, { saveToggle { s.desktopModeDefault = it } }, backdrop, liquidGlass, pal, true)
-                    LynxionSettingsToggleRow("Experimental WebExtensions Section", "Expose Extensions section in Settings", s.extensionsEnabled, { saveToggle { s.extensionsEnabled = it } }, backdrop, liquidGlass, pal, false)
+                    LynxionSettingsToggleRow("Firefox Add-ons Support (WIP)", "Work-in-progress native Gecko add-ons section", s.firefoxAddonsWip, { saveToggle { s.firefoxAddonsWip = it } }, backdrop, liquidGlass, pal, false)
+                }
+                LynxionSectionLabel("UNAVAILABLE ON ANDROID (DESKTOP PLATFORMS)", pal)
+                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+                    LynxionSettingsNavRow("Windows 11 Transparency (Mica / Tabbed)", "Requires Windows Desktop DWM", "Unavailable", R.drawable.ic_set_experiments, pal, false, true, {})
+                    LynxionSettingsNavRow("Linux GTK Compositor Transparency", "Requires Linux Desktop X11/Wayland", "Unavailable", R.drawable.ic_set_experiments, pal, false, true, {})
+                    LynxionSettingsNavRow("Chrome Extensions (.crx / CWS)", "Blocked on Android — use Firefox Add-ons (WIP)", "Unavailable", R.drawable.ic_set_extensions, pal, false, false, {})
                 }
             }
 
@@ -914,19 +967,198 @@ class SettingsActivity : AppCompatActivity() {
                     Spacer(Modifier.height(4.dp))
                     Text("Mozilla GeckoView Engine · Kyant0 Liquid Glass UI & Native iOS Settings\n${LynxionTheme.COPYRIGHT}", color = Color(pal.textMuted), fontFamily = LynxionFont, fontSize = 12.5.sp)
                 }
-                LynxionSectionLabel("UPDATES", pal)
-                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
-                    LynxionSettingsNavRow("Check for GitHub Releases", "github.com/NebulynxTechnologies/browser", updateStatusText, R.drawable.ic_set_about, pal, false, true, {
-                        onUpdateStatus("Checking...")
+                if (AppUpdater.isInAppUpdaterEnabled()) {
+                    LynxionSectionLabel("UPDATES (FOSS)", pal)
+                    Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+                        LynxionSettingsNavRow("Software Updater (GitHub Releases)", "Check or download browser-foss-release.apk", updateStatusText, R.drawable.ic_set_about, pal, false, true, {
+                            onNavigate("updating")
+                        })
+                        LynxionSettingsToggleRow("Auto-check GitHub Releases", "Periodically check releases on NebulynxTechnologies/browser", s.autoUpdateEnabled, { saveToggle { s.autoUpdateEnabled = it } }, backdrop, liquidGlass, pal, false)
+                    }
+                }
+            }
+
+            "updating" -> {
+                if (AppUpdater.isInAppUpdaterEnabled()) {
+                    UpdatingScreenContent(
+                        backdrop = backdrop,
+                        liquidGlass = liquidGlass,
+                        pal = pal,
+                        onStatusSummary = { onUpdateStatus(it) }
+                    )
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun UpdatingScreenContent(
+        backdrop: Backdrop,
+        liquidGlass: Boolean,
+        pal: ThemePalette,
+        onStatusSummary: (String) -> Unit
+    ) {
+        var releaseInfo by remember { mutableStateOf<ReleaseUpdateInfo?>(null) }
+        var checking by remember { mutableStateOf(true) }
+        var downloading by remember { mutableStateOf(false) }
+        var dlProgress by remember { mutableFloatStateOf(0f) }
+        var dlLabel by remember { mutableStateOf("Checking GitHub Releases...") }
+        var downloadedApk by remember { mutableStateOf<File?>(null) }
+        var installFeedback by remember { mutableStateOf("") }
+        val shizukuReady = remember(checking, downloadedApk) { AppUpdater.isShizukuAvailable() }
+
+        fun runCheck() {
+            checking = true
+            dlLabel = "Querying NebulynxTechnologies/browser/releases..."
+            ioExecutor.execute {
+                val info = AppUpdater.checkLatestRelease()
+                runOnUiThread {
+                    releaseInfo = info
+                    checking = false
+                    dlLabel = info.message
+                    onStatusSummary(if (info.updateAvailable) info.latestTag else "Up to date")
+                }
+            }
+        }
+
+        LaunchedEffect(Unit) { runCheck() }
+
+        LynxionSectionLabel("LYNXION SOFTWARE UPDATE", pal)
+        Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp).padding(18.dp)) {
+            Text(
+                text = releaseInfo?.let { "Current: v${it.currentVersion} · Latest: ${it.latestTag.ifBlank { "—" }}" }
+                    ?: "Current: v${LynxionTheme.VERSION}",
+                color = Color(pal.textPrimary),
+                fontFamily = LynxionFont,
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(dlLabel, color = Color(pal.textMuted), fontFamily = LynxionFont, fontSize = 13.sp)
+
+            if (downloading || checking) {
+                Spacer(Modifier.height(12.dp))
+                LinearProgressIndicator(
+                    progress = { if (checking) 0.35f else dlProgress },
+                    color = Color(pal.accentColor),
+                    trackColor = Color(pal.border),
+                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape)
+                )
+            }
+
+            if (!releaseInfo?.releaseNotes.isNullOrBlank()) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = releaseInfo!!.releaseNotes.take(400),
+                    color = Color(pal.textMuted),
+                    fontFamily = LynxionFont,
+                    fontSize = 12.sp
+                )
+            }
+
+            Spacer(Modifier.height(14.dp))
+            val dlUrl = releaseInfo?.downloadUrl
+            if (dlUrl != null && downloadedApk == null && !downloading) {
+                LynxionLiquidPillButton(
+                    onClick = {
+                        downloading = true
+                        dlProgress = 0f
+                        dlLabel = "Downloading ${releaseInfo?.assetName ?: "browser-foss-release.apk"}..."
                         ioExecutor.execute {
-                            val msg = queryGitHubUpdateStatus()
+                            val file = AppUpdater.downloadReleaseApk(
+                                this@SettingsActivity,
+                                dlUrl,
+                                releaseInfo?.assetName ?: "browser-foss-release.apk"
+                            ) { pct, lbl ->
+                                runOnUiThread {
+                                    dlProgress = pct
+                                    dlLabel = lbl
+                                }
+                            }
                             runOnUiThread {
-                                onUpdateStatus(msg)
+                                downloading = false
+                                downloadedApk = file
+                                if (file == null) dlLabel = "Download failed — check network and retry."
+                            }
+                        }
+                    },
+                    backdrop = backdrop,
+                    liquidGlass = liquidGlass,
+                    palette = pal,
+                    accentFilled = true,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        if (releaseInfo?.updateAvailable == true) "Download ${releaseInfo?.assetName}" else "Re-download ${releaseInfo?.assetName}",
+                        color = Color.White,
+                        fontFamily = LynxionFont,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            } else if (!checking && !downloading && downloadedApk == null) {
+                LynxionLiquidPillButton(
+                    onClick = { runCheck() },
+                    backdrop = backdrop,
+                    liquidGlass = liquidGlass,
+                    palette = pal,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Check Again", color = Color(pal.textPrimary), fontFamily = LynxionFont, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+
+        val readyFile = downloadedApk
+        if (readyFile != null) {
+            LynxionSectionLabel("CHOOSE INSTALL METHOD", pal)
+            Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp).padding(16.dp)) {
+                Text("Select how to install ${readyFile.name}:", color = Color(pal.textPrimary), fontFamily = LynxionFont, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(10.dp))
+                LynxionLiquidPillButton(
+                    onClick = {
+                        val notice = AppUpdater.installStandard(this@SettingsActivity, readyFile)
+                        if (notice != null) {
+                            installFeedback = notice
+                            Toast.makeText(this@SettingsActivity, notice, Toast.LENGTH_LONG).show()
+                        }
+                    },
+                    backdrop = backdrop,
+                    liquidGlass = liquidGlass,
+                    palette = pal,
+                    accentFilled = true,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("1. Standard Android Package Installer", color = Color.White, fontFamily = LynxionFont, fontSize = 13.5.sp, fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.height(8.dp))
+                LynxionLiquidPillButton(
+                    onClick = {
+                        installFeedback = "Installing via Shizuku..."
+                        ioExecutor.execute {
+                            val (_, msg) = AppUpdater.installViaShizuku(readyFile)
+                            runOnUiThread {
+                                installFeedback = msg
                                 Toast.makeText(this@SettingsActivity, msg, Toast.LENGTH_LONG).show()
                             }
                         }
-                    })
-                    LynxionSettingsToggleRow("Auto-check GitHub Releases", "Periodically check releases on NebulynxTechnologies/browser", s.autoUpdateEnabled, { saveToggle { s.autoUpdateEnabled = it } }, backdrop, liquidGlass, pal, false)
+                    },
+                    backdrop = backdrop,
+                    liquidGlass = liquidGlass,
+                    palette = pal,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        if (shizukuReady) "2. Install with Shizuku (Silent pm install)" else "2. Install with Shizuku (Service Not Running)",
+                        color = Color(pal.textPrimary),
+                        fontFamily = LynxionFont,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+                if (installFeedback.isNotBlank()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(installFeedback, color = Color(pal.accentColor), fontFamily = LynxionFont, fontSize = 12.5.sp)
                 }
             }
         }

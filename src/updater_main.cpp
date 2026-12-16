@@ -27,7 +27,7 @@ namespace fs = std::filesystem;
 
 namespace {
 
-inline constexpr const char* kCurrentVersion = "0.1.0";
+inline constexpr const char* kCurrentVersion = "0.2.0";
 inline constexpr wchar_t kGitHubLatestApi[] = L"https://api.github.com/repos/NebulynxTechnologies/browser/releases/latest";
 inline constexpr wchar_t kUpdaterClass[] = L"LynxionUpdaterWindow";
 inline constexpr UINT WM_APP_UPD_STATE = WM_APP + 20;
@@ -255,7 +255,7 @@ bool winHttpGetBytes(
     if (!WinHttpCrackUrl(url.c_str(), static_cast<DWORD>(url.size()), 0, &uc)) return false;
 
     HINTERNET hSes = WinHttpOpen(
-        L"Lynxion-Updater/0.1.0",
+        L"Lynxion-Updater/0.2.0",
         WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!hSes) return false;
     WinHttpSetTimeouts(hSes, 5000, 6000, 6000, 30000);
@@ -757,7 +757,7 @@ void UpdaterWindow::startWorker() {
         if (!m_release.updateAvailable) {
             m_busy = false;
             m_canAction = false;
-            m_statusText = L"Lynxion v0.1.0 is up to date.";
+            m_statusText = L"Lynxion v0.2.0 is up to date.";
             PostMessageW(m_hwnd, WM_APP_UPD_STATE, 0, 0);
             return;
         }

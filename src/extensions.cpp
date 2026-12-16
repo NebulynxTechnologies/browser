@@ -99,6 +99,8 @@ std::string buildChromeRuntimeShim(const ChromeExtension& ext, const json::Value
       lastError: null,
       getManifest: () => manifestObj,
       getURL: (rel) => 'lynxion://extension/' + extId + '/' + String(rel || '').replace(/^\/+/, ''),
+      getBrowserInfo: () => Promise.resolve({ name: 'Lynxion', vendor: 'Nebulynx', version: '0.2.0' }),
+      onInstalled: { addListener: () => {}, removeListener: () => {} },
       sendMessage: function(msg, cb) {
         const res = bridge({ type: 'extRuntimeMessage', extId: extId, message: msg });
         if (cb) res.then(r => cb(r));
@@ -113,7 +115,14 @@ std::string buildChromeRuntimeShim(const ChromeExtension& ext, const json::Value
     storage: {
       local: makeStorageArea(),
       sync: makeStorageArea(),
+      session: makeStorageArea(),
+      managed: makeStorageArea(),
       onChanged: { addListener: () => {}, removeListener: () => {} }
+    },
+    permissions: {
+      contains: (_p, cb) => { if (cb) setTimeout(() => cb(true), 0); return Promise.resolve(true); },
+      request: (_p, cb) => { if (cb) setTimeout(() => cb(true), 0); return Promise.resolve(true); },
+      getAll: (cb) => { const r = { permissions: manifestObj.permissions || [] }; if (cb) setTimeout(() => cb(r), 0); return Promise.resolve(r); }
     },
     tabs: {
       query: function(queryInfo, cb) {
@@ -204,6 +213,9 @@ void ExtensionManager::loadForProfile(const BrowserState& state) {
             if (const auto* savedId = item.get("id"); savedId && !savedId->asString().empty()) {
                 ext.id = savedId->asString();
             }
+            if (const auto* st = item.get("sourceType"); st && !st->asString().empty()) {
+                ext.sourceType = st->asString();
+            }
             m_extensions.push_back(std::move(ext));
         }
     }
@@ -218,6 +230,7 @@ void ExtensionManager::save(const BrowserState& state) const {
         o["enabled"] = ext.enabled;
         o["name"] = ext.name;
         o["version"] = ext.version;
+        o["sourceType"] = ext.sourceType;
         arr.push_back(std::move(o));
     }
     fs::path regPath = fs::path(state.activeProfileDir()) / "extensions.json";
@@ -255,6 +268,12 @@ bool ExtensionManager::parseManifestFolder(
     outExt.name = doc.get("name") ? doc.get("name")->asString("Unnamed Extension") : "Unnamed Extension";
     outExt.version = doc.get("version") ? doc.get("version")->asString("1.0") : "1.0";
     outExt.description = doc.get("description") ? doc.get("description")->asString("") : "";
+    outExt.sourceType = "chrome";
+    if (const auto* bss = doc.get("browser_specific_settings"); bss && bss->isObject() && bss->get("gecko")) {
+        outExt.sourceType = "firefox";
+    } else if (const auto* apps = doc.get("applications"); apps && apps->isObject() && apps->get("gecko")) {
+        outExt.sourceType = "firefox";
+    }
 
     if (const auto* act = doc.get("action"); act && act->isObject()) {
         if (const auto* pop = act->get("default_popup")) outExt.popupRelPath = pop->asString();
@@ -262,6 +281,9 @@ bool ExtensionManager::parseManifestFolder(
         if (const auto* pop = ba->get("default_popup")) outExt.popupRelPath = pop->asString();
     } else if (const auto* pa = doc.get("page_action"); pa && pa->isObject()) {
         if (const auto* pop = pa->get("default_popup")) outExt.popupRelPath = pop->asString();
+    } else if (const auto* sa = doc.get("sidebar_action"); sa && sa->isObject()) {
+        if (const auto* pop = sa->get("default_panel")) outExt.popupRelPath = pop->asString();
+        outExt.sourceType = "firefox";
     }
 
     if (const auto* opt = doc.get("options_page"); opt && opt->isString()) {
@@ -468,12 +490,14 @@ bool ExtensionManager::registerWebStoreFolder(
     const std::string& webStoreId,
     const std::wstring& extractDir,
     std::string& outError,
-    std::string& outName) {
+    std::string& outName,
+    const std::string& sourceType) {
     ChromeExtension ext;
     if (!parseManifestFolder(extractDir, true, ext, outError)) {
         return false;
     }
     ext.id = webStoreId;
+    if (!sourceType.empty()) ext.sourceType = sourceType;
     outName = ext.name;
 
     for (auto& existing : m_extensions) {
@@ -486,6 +510,114 @@ bool ExtensionManager::registerWebStoreFolder(
     m_extensions.push_back(std::move(ext));
     save(state);
     return true;
+}
+
+static bool extractZipViaTar(const std::wstring& archivePath, const std::wstring& extractDir) {
+    std::wstring cmd = L"tar.exe -xf \"" + archivePath + L"\" -C \"" + extractDir + L"\"";
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    PROCESS_INFORMATION pi{};
+    std::vector<wchar_t> cmdBuf(cmd.begin(), cmd.end());
+    cmdBuf.push_back(L'\0');
+    bool extracted = false;
+    if (CreateProcessW(nullptr, cmdBuf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        WaitForSingleObject(pi.hProcess, 15000);
+        DWORD exitCode = 1;
+        GetExitCodeProcess(pi.hProcess, &exitCode);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        extracted = (exitCode == 0);
+    }
+    return extracted;
+}
+
+bool ExtensionManager::installXpiPackage(
+    const BrowserState& state, const std::wstring& xpiPath, std::string& outError, std::string& outId) {
+    std::error_code ec;
+    if (xpiPath.empty() || !fs::exists(xpiPath, ec)) {
+        outError = "Selected .xpi package file not found.";
+        return false;
+    }
+    std::string extKey = makeExtensionId(xpiPath);
+    fs::path xpiRoot = fs::path(state.activeProfileDir()) / "ext_firefox";
+    fs::create_directories(xpiRoot, ec);
+    fs::path extractDir = xpiRoot / extKey;
+    fs::remove_all(extractDir, ec);
+    fs::create_directories(extractDir, ec);
+
+    if (!extractZipViaTar(xpiPath, extractDir.wstring()) || !fs::exists(extractDir / "manifest.json", ec)) {
+        outError = "Failed to extract Firefox .xpi package or missing manifest.json.";
+        return false;
+    }
+    std::string nameOut;
+    outId = "fx_" + extKey.substr(0, 20);
+    return registerWebStoreFolder(state, outId, extractDir.wstring(), outError, nameOut, "firefox");
+}
+
+bool ExtensionManager::downloadAndExtractFirefoxXpi(
+    const std::wstring& profileDir,
+    const std::string& xpiUrl,
+    const std::string& slug,
+    std::wstring& outExtractDir,
+    std::string& outError) {
+    if (xpiUrl.rfind("http", 0) != 0) {
+        outError = "Invalid Firefox Add-on download URL.";
+        return false;
+    }
+    std::string xpiBytes;
+    if (!downloadCrxWinHttp(utf8ToWide(xpiUrl), xpiBytes)) {
+        outError = "Could not download .xpi archive from Mozilla Add-ons.";
+        return false;
+    }
+    size_t zipOffset = xpiBytes.find("PK\x03\x04");
+    if (zipOffset == std::string::npos) {
+        outError = "Downloaded Firefox Add-on is not a valid ZIP/.xpi archive.";
+        return false;
+    }
+    std::string safeSlug = slug.empty() ? "addon" : slug;
+    for (char& c : safeSlug) {
+        if (!std::isalnum(static_cast<unsigned char>(c)) && c != '-' && c != '_') c = '_';
+    }
+    fs::path fxRoot = fs::path(profileDir) / "ext_firefox";
+    std::error_code ec;
+    fs::create_directories(fxRoot, ec);
+    fs::path xpiPath = fxRoot / (safeSlug + ".xpi");
+    fs::path extractDir = fxRoot / safeSlug;
+    fs::remove_all(extractDir, ec);
+    fs::create_directories(extractDir, ec);
+    {
+        std::ofstream out(xpiPath, std::ios::binary | std::ios::trunc);
+        if (!out) {
+            outError = "Failed to write temporary .xpi file.";
+            return false;
+        }
+        out.write(xpiBytes.data() + zipOffset, static_cast<std::streamsize>(xpiBytes.size() - zipOffset));
+    }
+    bool extracted = extractZipViaTar(xpiPath.wstring(), extractDir.wstring());
+    fs::remove(xpiPath, ec);
+    if (!extracted || !fs::exists(extractDir / "manifest.json", ec)) {
+        outError = "Failed to extract manifest.json from Firefox Add-on.";
+        return false;
+    }
+    outExtractDir = extractDir.wstring();
+    return true;
+}
+
+bool ExtensionManager::installFromFirefoxAmo(
+    const BrowserState& state,
+    const std::string& xpiUrl,
+    const std::string& slug,
+    std::string& outError,
+    std::string& outInstalledId,
+    std::string& outName) {
+    std::wstring extractDir;
+    if (!downloadAndExtractFirefoxXpi(state.activeProfileDir(), xpiUrl, slug, extractDir, outError)) {
+        return false;
+    }
+    outInstalledId = "fx_" + makeExtensionId(extractDir).substr(0, 20);
+    return registerWebStoreFolder(state, outInstalledId, extractDir, outError, outName, "firefox");
 }
 
 bool ExtensionManager::installFromWebStore(
@@ -643,12 +775,19 @@ std::string ExtensionManager::buildContentScriptBundle(const BrowserState& state
             for (const auto& cssRel : cs.cssFiles) {
                 std::string css = readFileUtf8((fs::path(ext.folderPath) / utf8ToWide(cssRel)).wstring());
                 if (!css.empty()) {
-                    out << "    if (document.documentElement) {\n";
-                    out << "      const st = document.createElement('style');\n";
-                    out << "      st.textContent = ";
+                    out << "    (function(cssText) {\n";
+                    out << "      function inject() {\n";
+                    out << "        const root = document.head || document.documentElement;\n";
+                    out << "        if (!root) return false;\n";
+                    out << "        const st = document.createElement('style');\n";
+                    out << "        st.textContent = cssText;\n";
+                    out << "        root.appendChild(st);\n";
+                    out << "        return true;\n";
+                    out << "      }\n";
+                    out << "      if (!inject()) document.addEventListener('DOMContentLoaded', inject, { once: true });\n";
+                    out << "    })(";
                     emitJsString(out, css);
-                    out << ";\n      (document.head || document.documentElement).appendChild(st);\n";
-                    out << "    }\n";
+                    out << ");\n";
                 }
             }
             for (const auto& jsRel : cs.jsFiles) {
@@ -666,7 +805,8 @@ std::string ExtensionManager::buildContentScriptBundle(const BrowserState& state
 }
 
 std::string ExtensionManager::buildChromeWebStoreScript(const BrowserState& state) const {
-    if (!state.settings().chromeWebStoreSupport) return {};
+    const auto& s = state.settings();
+    if (!s.extensionsEnabled || (!s.chromeWebStoreSupport && !s.firefoxAddonsEnabled)) return {};
 
     json::Array installedIds;
     for (const auto& ext : m_extensions) {
@@ -675,14 +815,19 @@ std::string ExtensionManager::buildChromeWebStoreScript(const BrowserState& stat
 
     std::ostringstream out;
     out << R"JS(
-(function(installedIds) {
+(function(installedIds, enableCws, enableAmo) {
   const h = (location.hostname || '').toLowerCase();
-  if (h !== 'chromewebstore.google.com' && !(h === 'chrome.google.com' && location.pathname.indexOf('/webstore') === 0)) {
-    return;
-  }
+  const isCws = enableCws && (h === 'chromewebstore.google.com' || (h === 'chrome.google.com' && location.pathname.indexOf('/webstore') === 0));
+  const isAmo = enableAmo && (h === 'addons.mozilla.org');
+  if (!isCws && !isAmo) return;
+
   const installedSet = new Set(installedIds || []);
   function currentStoreId() {
-    const m = (location.pathname || '').match(/\/([a-p]{32})(?:[\/?#]|$)/);
+    if (isCws) {
+      const m = (location.pathname || '').match(/\/([a-p]{32})(?:[\/?#]|$)/);
+      return m ? m[1] : null;
+    }
+    const m = (location.pathname || '').match(/\/addon\/([^\/?#]+)/);
     return m ? m[1] : null;
   }
   let activeBtn = null;
@@ -694,17 +839,20 @@ std::string ExtensionManager::buildChromeWebStoreScript(const BrowserState& stat
     }
     patchStoreUi();
   };
+  function findAmoXpiUrl() {
+    const links = Array.from(document.querySelectorAll('a[href$=".xpi"], a[href*=".xpi?"], a[href*="/downloads/file/"]'));
+    return links.length ? links[0].href : '';
+  }
   function triggerInstall(extId, btn) {
     if (!extId) return;
     activeBtn = btn;
     if (btn) { btn.textContent = 'Installing to Lynxion...'; btn.disabled = true; }
     try {
       if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.lynxion) {
-        window.webkit.messageHandlers.lynxion.postMessage({
-          type: 'installFromChromeWebStore',
-          extId: extId,
-          url: location.href
-        }).then(function(raw) {
+        const msg = isAmo
+          ? { type: 'installFirefoxAddon', slug: extId, xpiUrl: findAmoXpiUrl(), url: location.href }
+          : { type: 'installFromChromeWebStore', extId: extId, url: location.href };
+        window.webkit.messageHandlers.lynxion.postMessage(msg).then(function(raw) {
           let r = null;
           try { r = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (_) {}
           if (r && r.pending) return;
@@ -722,13 +870,15 @@ std::string ExtensionManager::buildChromeWebStoreScript(const BrowserState& stat
       if (stale) stale.remove();
       return;
     }
-    const buttons = document.querySelectorAll('button, [role="button"]');
+    const buttons = document.querySelectorAll('button, [role="button"], a.InstallButton-button, a.Button');
     for (const b of buttons) {
       if (b.id === 'lynxion-cws-fab') continue;
       const txt = (b.textContent || '').trim();
-      if (/^Add to Chrome$/i.test(txt) || /^Available on Chrome$/i.test(txt)) {
+      const matchCws = isCws && (/^Add to Chrome$/i.test(txt) || /^Available on Chrome$/i.test(txt));
+      const matchAmo = isAmo && (/^Add to Firefox$/i.test(txt) || /^Download file$/i.test(txt));
+      if (matchCws || matchAmo) {
         b.dataset.lynxionCws = '1';
-        b.textContent = installedSet.has(extId) ? 'Added to Lynxion' : 'Add to Lynxion';
+        b.textContent = installedSet.has(extId) ? 'Added to Lynxion' : (isAmo ? 'Add to Lynxion (Firefox)' : 'Add to Lynxion');
         if (!b.dataset.lynxionBound) {
           b.dataset.lynxionBound = '1';
           b.addEventListener('click', function(ev) {
@@ -740,16 +890,18 @@ std::string ExtensionManager::buildChromeWebStoreScript(const BrowserState& stat
       }
     }
     let fab = document.getElementById('lynxion-cws-fab');
-    if (!fab && document.body) {
+    if (!fab && document.body && (!isAmo || findAmoXpiUrl())) {
       fab = document.createElement('button');
       fab.id = 'lynxion-cws-fab';
       fab.type = 'button';
-      fab.style.cssText = 'position:fixed;bottom:20px;right:20px;z-index:2147483647;padding:10px 18px;border-radius:999px;border:none;background:#0a84ff;color:#fff;font:600 13px/1.2 Outfit,Segoe UI,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,0.35);cursor:pointer;';
+      fab.style.cssText = 'position:fixed;bottom:20px;right:20px;z-index:2147483647;padding:10px 18px;border-radius:999px;border:none;background:' + (isAmo ? '#ff7139' : '#0a84ff') + ';color:#fff;font:600 13px/1.2 Outfit,Segoe UI,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,0.35);cursor:pointer;';
       fab.onclick = function() { triggerInstall(currentStoreId(), fab); };
       document.body.appendChild(fab);
     }
     if (fab && !fab.disabled) {
-      fab.textContent = installedSet.has(extId) ? 'Added to Lynxion' : 'Add to Lynxion';
+      fab.textContent = installedSet.has(extId)
+        ? 'Added to Lynxion'
+        : (isAmo ? 'Add Firefox Add-on to Lynxion' : 'Add to Lynxion');
     }
   }
   const mo = new MutationObserver(function(muts) {
@@ -763,7 +915,9 @@ std::string ExtensionManager::buildChromeWebStoreScript(const BrowserState& stat
   if (document.documentElement) mo.observe(document.documentElement, { childList: true, subtree: true });
   setTimeout(patchStoreUi, 400);
 })(
-)JS" << json::dump(json::Value(std::move(installedIds)), 0) << ");\n";
+)JS" << json::dump(json::Value(std::move(installedIds)), 0)
+    << "," << (s.chromeWebStoreSupport ? "true" : "false")
+    << "," << (s.firefoxAddonsEnabled ? "true" : "false") << ");\n";
     return out.str();
 }
 
@@ -836,6 +990,7 @@ json::Value ExtensionManager::toJson() const {
         o["name"] = ext.name;
         o["version"] = ext.version;
         o["description"] = ext.description;
+        o["sourceType"] = ext.sourceType;
         o["manifestVersion"] = ext.manifestVersion;
         o["folderPath"] = wideToUtf8(ext.folderPath);
         o["enabled"] = ext.enabled;
@@ -860,6 +1015,33 @@ std::wstring pickExtensionFolderDialog(HWND ownerHwnd) {
             dlg->SetOptions(opts | FOS_PICKFOLDERS | FOS_PATHMUSTEXIST);
         }
         dlg->SetTitle(L"Select Unpacked Chrome Extension Folder (containing manifest.json)");
+        if (SUCCEEDED(dlg->Show(ownerHwnd))) {
+            IShellItem* item = nullptr;
+            if (SUCCEEDED(dlg->GetResult(&item)) && item) {
+                PWSTR pszPath = nullptr;
+                if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &pszPath)) && pszPath) {
+                    selected = pszPath;
+                    CoTaskMemFree(pszPath);
+                }
+                item->Release();
+            }
+        }
+        dlg->Release();
+    }
+    return selected;
+}
+
+std::wstring pickXpiFileDialog(HWND ownerHwnd) {
+    std::wstring selected;
+    IFileOpenDialog* dlg = nullptr;
+    HRESULT hr = CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dlg));
+    if (SUCCEEDED(hr) && dlg) {
+        COMDLG_FILTERSPEC filters[] = {
+            { L"Firefox Add-on / ZIP (*.xpi)", L"*.xpi" },
+            { L"All Files (*.*)", L"*.*" },
+        };
+        dlg->SetFileTypes(2, filters);
+        dlg->SetTitle(L"Select Firefox Add-on Package (.xpi)");
         if (SUCCEEDED(dlg->Show(ownerHwnd))) {
             IShellItem* item = nullptr;
             if (SUCCEEDED(dlg->GetResult(&item)) && item) {

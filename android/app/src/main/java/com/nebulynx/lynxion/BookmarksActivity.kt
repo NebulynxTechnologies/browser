@@ -88,7 +88,7 @@ class BookmarksActivity : AppCompatActivity() {
         var searchQuery by remember { mutableStateOf("") }
 
         val dummy = rev
-        val pal = LynxionTheme.palette(isLightTheme(), storage.settings)
+        val pal = LynxionTheme.palette(isLightTheme(), storage.settings, this)
         val glass = storage.settings.liquidGlass
         val accent = Color(pal.accentColor)
         val textPrimary = Color(pal.textPrimary)

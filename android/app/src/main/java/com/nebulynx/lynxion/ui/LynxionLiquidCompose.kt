@@ -74,6 +74,13 @@ import kotlinx.coroutines.launch
 
 val LynxionFont = FontFamily(Font(R.font.outfit))
 
+object LynxionSprings {
+    val Fluid = spring<Float>(dampingRatio = 0.78f, stiffness = 360f)
+    val MorphDp = spring<Dp>(dampingRatio = 0.80f, stiffness = 380f)
+    val Snappy = spring<Float>(dampingRatio = 0.72f, stiffness = 500f)
+    val Bouncy = spring<Float>(dampingRatio = 0.62f, stiffness = 420f)
+}
+
 @Composable
 fun LynxionAmbientBackdropCanvas(
     backdrop: LayerBackdrop,
@@ -182,6 +189,45 @@ fun Modifier.lynxionGlassSurface(
     )
 }
 
+fun Modifier.lynxionContrastDockPill(
+    backdrop: Backdrop,
+    liquidGlass: Boolean,
+    palette: ThemePalette,
+    cornerRadius: Dp = 999.dp
+): Modifier {
+    val shape = RoundedCornerShape(cornerRadius)
+    val contrastTint = if (palette.light) Color.White.copy(alpha = if (liquidGlass) 0.72f else 0.90f)
+    else Color.Black.copy(alpha = if (liquidGlass) 0.54f else 0.78f)
+    val subtleBorder = if (palette.light) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.14f)
+
+    if (!liquidGlass) {
+        return this
+            .clip(shape)
+            .background(contrastTint, shape)
+            .border(0.7.dp, subtleBorder, shape)
+    }
+
+    return this.drawBackdrop(
+        backdrop = backdrop,
+        shape = { shape },
+        effects = {
+            vibrancy()
+            blur(22f.dp.toPx())
+            lens(9f.dp.toPx(), 18f.dp.toPx(), depthEffect = true)
+        },
+        highlight = { Highlight.Ambient },
+        shadow = {
+            Shadow(
+                radius = 12f.dp,
+                color = Color.Black.copy(alpha = if (palette.light) 0.10f else 0.34f)
+            )
+        },
+        onDrawSurface = {
+            drawRect(contrastTint)
+        }
+    )
+}
+
 @Composable
 fun LynxionLiquidPillButton(
     onClick: () -> Unit,
@@ -190,15 +236,28 @@ fun LynxionLiquidPillButton(
     palette: ThemePalette,
     modifier: Modifier = Modifier,
     accentFilled: Boolean = false,
+    contrastDock: Boolean = false,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
     content: @Composable RowScope.() -> Unit
 ) {
     val accent = Color(palette.accentColor)
+    val currentOnClick by rememberUpdatedState(onClick)
     var pressed by remember { mutableStateOf(false) }
     val pressScale by animateFloatAsState(
-        targetValue = if (pressed) 1.045f else 1f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = 420f),
+        targetValue = if (pressed) 0.94f else 1f,
+        animationSpec = LynxionSprings.Bouncy,
         label = "pillScale"
     )
+
+    val contrastFill = if (accentFilled) {
+        accent.copy(alpha = if (liquidGlass) 0.88f else 1f)
+    } else if (contrastDock) {
+        if (palette.light) Color.White.copy(alpha = if (liquidGlass) 0.72f else 0.90f)
+        else Color.Black.copy(alpha = if (liquidGlass) 0.54f else 0.78f)
+    } else {
+        if (palette.light) Color.White.copy(alpha = 0.56f)
+        else Color(0xFF282A36).copy(alpha = 0.54f)
+    }
 
     val pillMod = if (liquidGlass) {
         modifier
@@ -208,29 +267,21 @@ fun LynxionLiquidPillButton(
                 shape = { CircleShape },
                 effects = {
                     vibrancy()
-                    blur(10f.dp.toPx())
+                    blur(if (contrastDock) 22f.dp.toPx() else 14f.dp.toPx())
                     lens(10f.dp.toPx(), 20f.dp.toPx())
                 },
                 highlight = { Highlight.Default },
-                shadow = { Shadow(radius = 8f.dp, color = Color.Black.copy(alpha = if (palette.light) 0.08f else 0.24f)) },
-                onDrawSurface = {
-                    if (accentFilled) {
-                        drawRect(accent.copy(alpha = 0.85f))
-                    } else {
-                        drawRect(
-                            if (palette.light) Color.White.copy(alpha = 0.56f)
-                            else Color(0xFF282A36).copy(alpha = 0.52f)
-                        )
-                    }
-                }
+                shadow = { Shadow(radius = 10f.dp, color = Color.Black.copy(alpha = if (palette.light) 0.10f else 0.30f)) },
+                onDrawSurface = { drawRect(contrastFill) }
             )
     } else {
-        val bg = if (accentFilled) accent else Color(palette.surfaceElevated)
+        val bg = if (accentFilled) accent else if (contrastDock) contrastFill else Color(palette.surfaceElevated)
+        val bd = if (contrastDock) (if (palette.light) Color.Black.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.14f)) else Color(palette.border)
         modifier
             .graphicsLayer { scaleX = pressScale; scaleY = pressScale }
             .clip(CircleShape)
             .background(bg, CircleShape)
-            .border(0.8.dp, Color(palette.border), CircleShape)
+            .border(0.75.dp, bd, CircleShape)
     }
 
     Row(
@@ -242,11 +293,11 @@ fun LynxionLiquidPillButton(
                         tryAwaitRelease()
                         pressed = false
                     },
-                    onTap = { onClick() }
+                    onTap = { currentOnClick() }
                 )
             }
             .defaultMinSize(minHeight = 40.dp)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(contentPadding),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
         content = content
@@ -283,6 +334,8 @@ fun LynxionLiquidSwitch(
     }
 
     val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
+    val currentChecked by rememberUpdatedState(checked)
+    val currentOnChange by rememberUpdatedState(onCheckedChange)
     val trackBgColor by animateColorAsState(
         targetValue = if (checked) Color(0xFF34C759) else if (isLight) Color(0x45787880) else Color(0x66585862),
         animationSpec = spring(stiffness = 500f),
@@ -290,13 +343,14 @@ fun LynxionLiquidSwitch(
     )
     val thumbOffsetFraction by animateFloatAsState(
         targetValue = if (checked) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 460f),
+        animationSpec = LynxionSprings.Bouncy,
         label = "thumbFrac"
     )
     var dragging by remember { mutableStateOf(false) }
+    var dragAccum by remember { mutableFloatStateOf(0f) }
     val pressProgress by animateFloatAsState(
         targetValue = if (dragging) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.6f, stiffness = 480f),
+        animationSpec = LynxionSprings.Snappy,
         label = "pressProg"
     )
 
@@ -305,14 +359,28 @@ fun LynxionLiquidSwitch(
     Box(
         modifier = modifier
             .semantics { role = Role.Switch }
-            .pointerInput(checked) {
+            .pointerInput(Unit) {
                 detectTapGestures(
                     onPress = {
                         dragging = true
                         tryAwaitRelease()
                         dragging = false
                     },
-                    onTap = { onCheckedChange(!checked) }
+                    onTap = { currentOnChange(!currentChecked) }
+                )
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { dragging = true; dragAccum = 0f },
+                    onDragCancel = { dragging = false; dragAccum = 0f },
+                    onDragEnd = {
+                        val effectiveDx = if (isLtr) dragAccum else -dragAccum
+                        if (effectiveDx > 16f && !currentChecked) currentOnChange(true)
+                        else if (effectiveDx < -16f && currentChecked) currentOnChange(false)
+                        dragging = false
+                        dragAccum = 0f
+                    },
+                    onHorizontalDrag = { _, dx -> dragAccum += dx }
                 )
             },
         contentAlignment = Alignment.CenterStart

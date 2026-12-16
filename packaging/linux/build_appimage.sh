@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OUT_DIR="${ROOT_DIR}/dist/linux"
 APP_DIR="${OUT_DIR}/Lynxion.AppDir"
-VER="0.1.0"
+VER="0.2.0"
 
 mkdir -p "${OUT_DIR}"
 cmake -S "${ROOT_DIR}" -B "${ROOT_DIR}/build-linux" -DCMAKE_BUILD_TYPE=Release

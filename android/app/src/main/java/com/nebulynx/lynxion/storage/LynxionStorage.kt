@@ -176,6 +176,11 @@ class LynxionStorage(private val context: Context) {
                 settings.drmSupport = o.optBoolean("drmSupport", settings.drmSupport)
                 settings.desktopModeDefault = o.optBoolean("desktopModeDefault", settings.desktopModeDefault)
                 settings.extensionsEnabled = o.optBoolean("extensionsEnabled", settings.extensionsEnabled)
+                settings.firefoxAddonsWip = o.optBoolean("firefoxAddonsWip", settings.firefoxAddonsWip)
+                settings.materialYouColors = o.optBoolean("materialYouColors", settings.materialYouColors)
+                settings.searchSuggestionsEnabled = o.optBoolean("searchSuggestionsEnabled", settings.searchSuggestionsEnabled)
+                settings.tabGroupsEnabled = o.optBoolean("tabGroupsEnabled", settings.tabGroupsEnabled)
+                settings.desktopUiInDesktopEnv = o.optBoolean("desktopUiInDesktopEnv", settings.desktopUiInDesktopEnv)
                 settings.remoteDebugging = o.optBoolean("remoteDebugging", settings.remoteDebugging)
                 settings.tabGridColumns = o.optInt("tabGridColumns", settings.tabGridColumns).coerceIn(2, 3)
                 settings.autoUpdateEnabled = o.optBoolean("autoUpdateEnabled", settings.autoUpdateEnabled)
@@ -275,6 +280,11 @@ class LynxionStorage(private val context: Context) {
             put("drmSupport", settings.drmSupport)
             put("desktopModeDefault", settings.desktopModeDefault)
             put("extensionsEnabled", settings.extensionsEnabled)
+            put("firefoxAddonsWip", settings.firefoxAddonsWip)
+            put("materialYouColors", settings.materialYouColors)
+            put("searchSuggestionsEnabled", settings.searchSuggestionsEnabled)
+            put("tabGroupsEnabled", settings.tabGroupsEnabled)
+            put("desktopUiInDesktopEnv", settings.desktopUiInDesktopEnv)
             put("remoteDebugging", settings.remoteDebugging)
             put("tabGridColumns", settings.tabGridColumns)
             put("autoUpdateEnabled", settings.autoUpdateEnabled)
@@ -337,6 +347,11 @@ class LynxionStorage(private val context: Context) {
                 "drmSupport" -> settings.drmSupport = patch.optBoolean(k, settings.drmSupport)
                 "desktopModeDefault" -> settings.desktopModeDefault = patch.optBoolean(k, settings.desktopModeDefault)
                 "extensionsEnabled" -> settings.extensionsEnabled = patch.optBoolean(k, settings.extensionsEnabled)
+                "firefoxAddonsWip" -> settings.firefoxAddonsWip = patch.optBoolean(k, settings.firefoxAddonsWip)
+                "materialYouColors" -> settings.materialYouColors = patch.optBoolean(k, settings.materialYouColors)
+                "searchSuggestionsEnabled" -> settings.searchSuggestionsEnabled = patch.optBoolean(k, settings.searchSuggestionsEnabled)
+                "tabGroupsEnabled" -> settings.tabGroupsEnabled = patch.optBoolean(k, settings.tabGroupsEnabled)
+                "desktopUiInDesktopEnv" -> settings.desktopUiInDesktopEnv = patch.optBoolean(k, settings.desktopUiInDesktopEnv)
                 "remoteDebugging" -> settings.remoteDebugging = patch.optBoolean(k, settings.remoteDebugging)
                 "tabGridColumns" -> settings.tabGridColumns = patch.optInt(k, settings.tabGridColumns).coerceIn(2, 3)
                 "autoUpdateEnabled" -> settings.autoUpdateEnabled = patch.optBoolean(k, settings.autoUpdateEnabled)
@@ -624,22 +639,56 @@ class LynxionStorage(private val context: Context) {
         }
     }
 
-    fun omniboxSuggestions(query: String): List<HistoryRecord> {
+    fun fetchLiveSearchSuggestions(query: String): List<HistoryRecord> {
+        val trimmed = query.trim()
+        if (!settings.searchSuggestionsEnabled || trimmed.length < 2) return emptyList()
+        if (trimmed.contains("://") || (!trimmed.contains(' ') && trimmed.contains('.'))) return emptyList()
+        return try {
+            val qEnc = URLEncoder.encode(trimmed, "UTF-8")
+            val conn = (java.net.URL("https://duckduckgo.com/ac/?q=$qEnc&type=list").openConnection() as java.net.HttpURLConnection).apply {
+                connectTimeout = 2000
+                readTimeout = 2500
+                setRequestProperty("User-Agent", "Lynxion-Android/${LynxionTheme.VERSION}")
+            }
+            val body = conn.inputStream.bufferedReader().use { it.readText() }
+            conn.disconnect()
+            val arr = JSONArray(body)
+            val items = if (arr.length() >= 2) arr.optJSONArray(1) ?: JSONArray() else JSONArray()
+            val list = mutableListOf<HistoryRecord>()
+            for (i in 0 until minOf(items.length(), 4)) {
+                val term = items.optString(i).trim()
+                if (term.isNotEmpty()) {
+                    list.add(HistoryRecord("Search: $term", resolveOmniboxInput(term), -1L))
+                }
+            }
+            list
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun omniboxSuggestions(query: String, liveSearch: List<HistoryRecord> = emptyList()): List<HistoryRecord> {
         val q = query.trim().lowercase()
         if (q.isEmpty()) return emptyList()
         val out = mutableListOf<HistoryRecord>()
         for (b in bookmarks) {
             if (b.title.lowercase().contains(q) || b.url.lowercase().contains(q)) {
                 out.add(HistoryRecord("★ ${b.title}", b.url, 0))
-                if (out.size >= 5) return out
+                if (out.size >= 4) break
             }
         }
         for (h in history) {
             if (h.title.lowercase().contains(q) || h.url.lowercase().contains(q)) {
                 if (out.none { it.url == h.url }) {
                     out.add(h)
-                    if (out.size >= 6) return out
+                    if (out.size >= 5) break
                 }
+            }
+        }
+        for (s in liveSearch) {
+            if (out.none { it.title == s.title }) {
+                out.add(s)
+                if (out.size >= 8) break
             }
         }
         return out

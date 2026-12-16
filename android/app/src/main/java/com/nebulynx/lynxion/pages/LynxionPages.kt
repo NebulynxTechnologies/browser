@@ -285,7 +285,7 @@ function render() {
       ${'$'}{toggleHtml("mediaDownloader", "Media Downloader", "Show video download action in the bottom bar")}
       ${'$'}{toggleHtml("drmSupport", "DRM Support (EME / Widevine)", "Enable protected DRM video playback in Gecko")}
       ${'$'}{toggleHtml("desktopModeDefault", "Desktop User-Agent Default", "Request desktop web layouts by default on new tabs")}
-      ${'$'}{toggleHtml("extensionsEnabled", "Experimental WebExtensions UI", "Manage Gecko WebExtensions settings")}
+      ${'$'}{toggleHtml("firefoxAddonsWip", "Firefox Add-ons Support (WIP)", "Work in Progress Gecko add-ons integration")}
     </div>`;
   } else if (ROUTE === "shields") {
     body += `<div class="sec-label">Shields &amp; uBlock / Brave / Opera Blocker</div><div class="card">
@@ -325,14 +325,14 @@ function render() {
       <div class="row-title">Nebulynx Lynxion Version ${LynxionTheme.VERSION} &middot; ${LynxionTheme.STAGE_LABEL}</div>
       <div class="row-desc" style="margin-top:6px;">Android GeckoView Edition &middot; Bottom Omnibox &amp; Tab Grid</div>
       <div class="row-desc" style="margin-top:6px;">${LynxionTheme.COPYRIGHT}</div>
-      <div style="margin-top:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+      ${if (com.nebulynx.lynxion.BuildConfig.ENABLE_IN_APP_UPDATER) """<div style="margin-top:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
         <button class="pill-primary" id="btnUpd" onclick="this.textContent='Checking...'; ipc({type:'checkForUpdates'}).then(r => { document.getElementById('updMsg').textContent = (r && r.msg) ? r.msg : 'Checked GitHub Releases'; document.getElementById('btnUpd').textContent='Check for Updates'; })">Check for Updates</button>
         <span id="updMsg" class="row-desc">queries github.com/NebulynxTechnologies/browser/releases</span>
-      </div>
+      </div>""" else ""}
     </div>`;
   } else if (ROUTE === "extensions") {
-    body += `<div class="sec-label">Built-in Gecko WebExtensions</div><div class="card">
-      <div class="row"><div><div class="row-title">Lynxion Shields Engine</div><div class="row-desc">Manifest V2 webRequest blocker + LibreWolf RFP + Reader View</div></div><span class="badge">Active</span></div>
+    body += `<div class="sec-label">Firefox Add-ons (Work in Progress)</div><div class="card">
+      <div class="row"><div><div class="row-title">Work in Progress support for Firefox Addons</div><div class="row-desc">Chrome extensions are disabled on Android. Native Gecko Firefox Add-ons support is actively in progress.</div></div><span class="badge">WIP</span></div>
     </div>`;
   }
 

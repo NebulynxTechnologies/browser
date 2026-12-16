@@ -458,7 +458,7 @@ void InstallerApp::registerUninstallEntry(const fs::path& installDir) {
         };
         std::wstring exeStr = (installDir / L"lynxion.exe").wstring();
         setStr(L"DisplayName", L"Lynxion");
-        setStr(L"DisplayVersion", L"0.1.0");
+        setStr(L"DisplayVersion", L"0.2.0");
         setStr(L"Publisher", L"Nebulynx Technologies");
         setStr(L"InstallLocation", installDir.wstring());
         setStr(L"DisplayIcon", exeStr);

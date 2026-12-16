@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OUT_DIR="${ROOT_DIR}/dist/linux"
 PKG_DIR="${OUT_DIR}/deb_stage"
-VER="0.1.0"
+VER="0.2.0"
 ARCH="$(dpkg --print-architecture 2>/dev/null || echo amd64)"
 
 mkdir -p "${OUT_DIR}"

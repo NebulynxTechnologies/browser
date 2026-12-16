@@ -600,7 +600,7 @@ bool winHttpRequest(
     if (!WinHttpCrackUrl(url.c_str(), static_cast<DWORD>(url.size()), 0, &uc)) return false;
 
     HINTERNET ses = WinHttpOpen(
-        userAgent.empty() ? L"Lynxion/0.1.0" : userAgent.c_str(),
+        userAgent.empty() ? L"Lynxion/0.2.0" : userAgent.c_str(),
         WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
     if (!ses) return false;
     WinHttpSetTimeouts(ses, 6000, 8000, 10000, 20000);

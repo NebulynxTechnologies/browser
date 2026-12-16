@@ -1,7 +1,7 @@
 [Flatpak Ref]
 Name=com.nebulynx.Lynxion
 Title=Nebulynx Lynxion
-Comment=Privacy-focused WebKit browser (v0.1.0 Alpha)
+Comment=Privacy-focused WebKit browser (v0.2.0 Alpha)
 Homepage=https://github.com/NebulynxTechnologies/browser
 Icon=https://raw.githubusercontent.com/nebulynx/lynxion/main/assets/icon.png
 Branch=stable

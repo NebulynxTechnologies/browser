@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(NebulynxLynxion VERSION 0.1.0 LANGUAGES CXX)
+project(NebulynxLynxion VERSION 0.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -26,6 +26,8 @@ add_executable(lynxion WIN32
     src/webkit_tab.h
     src/chromium_tab.cpp
     src/chromium_tab.h
+    src/gecko_tab.cpp
+    src/gecko_tab.h
     src/downloader.cpp
     src/downloader.h
     src/media_bridge.cpp

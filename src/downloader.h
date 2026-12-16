@@ -26,13 +26,14 @@ public:
         std::function<void()> onUpdated,
         std::function<void(const std::wstring& msg)> onStatusNotice);
 
-    // Downloads page video via yt-dlp.exe (if installed) or fallback stream URL
+    // Downloads page video via yt-dlp.exe (if installed) with optional formatSpec or direct stream URL
     static void startMediaDownload(
         BrowserState* state,
         const std::string& pageUrl,
         const std::string& fallbackDirectMediaUrl,
         std::function<void()> onUpdated,
-        std::function<void(const std::wstring& msg)> onStatusNotice);
+        std::function<void(const std::wstring& msg)> onStatusNotice,
+        const std::string& formatSpec = {});
 };
 
 } // namespace lynxion

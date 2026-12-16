@@ -911,9 +911,9 @@ std::string AdblockEngine::buildDocumentStartScript(const BrowserSettings& setti
     } catch (_) {}
   }, true);
 
-  window.__lynxionMediaQuery = function(cmd) {
+  window.__lynxionMediaQuery = function(cmd, argVal) {
     const els = Array.from(document.querySelectorAll('video, audio'));
-    const active = els.find(el => !el.paused) || els[0] || null;
+    const active = els.find(el => !el.paused && !el.ended) || els.find(el => (el.currentTime || 0) > 0) || els[0] || null;
     if (cmd === 'toggle' && active) {
       if (active.paused) active.play().catch(()=>{});
       else active.pause();
@@ -923,16 +923,82 @@ std::string AdblockEngine::buildDocumentStartScript(const BrowserSettings& setti
       active.currentTime = Math.max(0, (active.currentTime || 0) - 10);
     } else if (cmd === 'fwd' && active) {
       active.currentTime = Math.min(active.duration || 1e9, (active.currentTime || 0) + 10);
+    } else if (cmd === 'volume' && active && typeof argVal === 'number') {
+      active.volume = Math.max(0, Math.min(1, argVal));
+    } else if (cmd === 'seekTo' && active && typeof argVal === 'number' && Number.isFinite(active.duration)) {
+      active.currentTime = Math.max(0, Math.min(active.duration, argVal));
     }
-    const videoSrc = (els.find(el => el.tagName === 'VIDEO') || {}).currentSrc || '';
+    const msMeta = (navigator.mediaSession && navigator.mediaSession.metadata) ? navigator.mediaSession.metadata : null;
+    const msTitle = (msMeta && msMeta.title) ? (msMeta.artist ? (msMeta.title + ' — ' + msMeta.artist) : msMeta.title) : '';
+    const videoEl = els.find(el => el.tagName === 'VIDEO') || active;
+    const videoSrc = (videoEl && (videoEl.currentSrc || videoEl.src)) ? (videoEl.currentSrc || videoEl.src) : '';
     return JSON.stringify({
       hasMedia: !!active,
-      playing: active ? !active.paused : false,
+      playing: active ? (!active.paused && !active.ended) : false,
       muted: active ? !!active.muted : false,
+      volume: active ? (typeof active.volume === 'number' ? active.volume : 1) : 1,
       currentTime: active ? (active.currentTime || 0) : 0,
       duration: (active && Number.isFinite(active.duration)) ? active.duration : 0,
-      title: document.title || location.hostname || 'Web Media',
-      videoSrc: videoSrc
+      title: msTitle || document.title || location.hostname || 'Web Media',
+      host: location.hostname || '',
+      videoSrc: videoSrc,
+      mediaCount: els.length
+    });
+  };
+
+  window.__lynxionExtractMediaList = function() {
+    const items = [];
+    const seen = new Set();
+    function pushItem(label, url, quality, kind) {
+      if (!url || typeof url !== 'string') return;
+      if (url.startsWith('blob:') && items.some(x => x.kind === 'ytdlp')) return;
+      const key = quality + '|' + url;
+      if (seen.has(key)) return;
+      seen.add(key);
+      items.push({ label: label, url: url, quality: quality || 'Auto', kind: kind || 'direct' });
+    }
+    const pageUrl = location.href;
+    const host = (location.hostname || '').toLowerCase();
+    // 1. Collect active <video> and <audio> elements + nested <source> tags
+    document.querySelectorAll('video, audio').forEach((el, idx) => {
+      const isVid = el.tagName === 'VIDEO';
+      const w = el.videoWidth || 0;
+      const h = el.videoHeight || 0;
+      const q = isVid ? (h > 0 ? (h + 'p') : 'Video') : 'Audio';
+      const cur = el.currentSrc || el.src || '';
+      if (cur && !cur.startsWith('blob:')) {
+        pushItem((isVid ? 'Playing Video #' : 'Playing Audio #') + (idx + 1) + ' (' + q + ')', cur, q, isVid ? 'video' : 'audio');
+      }
+      el.querySelectorAll('source').forEach((s) => {
+        if (s.src && !s.src.startsWith('blob:')) {
+          const sq = s.getAttribute('label') || s.getAttribute('res') || s.type || q;
+          pushItem((isVid ? 'Stream ' : 'Audio ') + sq, s.src, String(sq), isVid ? 'video' : 'audio');
+        }
+      });
+    });
+    // 2. Scan recent media resource URLs loaded by page
+    try {
+      performance.getEntriesByType('resource').forEach((e) => {
+        const u = e.name || '';
+        if (/\.(mp4|m4v|webm|m3u8|mp3|m4a|ogg|aac)(\?|#|$)/i.test(u) && !u.includes('init.mp4')) {
+          const extMatch = u.match(/\.([a-z0-9]{3,4})(?:\?|#|$)/i);
+          const ext = extMatch ? extMatch[1].toUpperCase() : 'MEDIA';
+          pushItem('Detected ' + ext + ' stream', u, ext, 'resource');
+        }
+      });
+    } catch (_) {}
+    // 3. Always provide yt-dlp / multi-quality page extraction options for video sites or playing pages
+    if (/youtube\.com|youtu\.be|twitch\.tv|vimeo\.com|tiktok\.com|reddit\.com|x\.com|twitter\.com/i.test(host) ||
+        document.querySelector('video, audio')) {
+      pushItem('Best Video + Audio (1080p MP4 via yt-dlp)', pageUrl, '1080p', 'ytdlp-1080');
+      pushItem('Balanced HD (720p MP4 via yt-dlp)', pageUrl, '720p', 'ytdlp-720');
+      pushItem('Data Saver (480p MP4 via yt-dlp)', pageUrl, '480p', 'ytdlp-480');
+      pushItem('Audio Only (M4A/MP3 via yt-dlp)', pageUrl, 'Audio', 'ytdlp-audio');
+    }
+    return JSON.stringify({
+      pageTitle: document.title || location.hostname || 'Page Media',
+      pageUrl: pageUrl,
+      options: items.slice(0, 12)
     });
   };
 })();
@@ -1062,9 +1128,9 @@ const char* pageUtilitiesScriptSource() {
     } catch (_) {}
   }, true);
 
-  window.__lynxionMediaQuery = function(cmd) {
+  window.__lynxionMediaQuery = function(cmd, argVal) {
     const els = Array.from(document.querySelectorAll('video, audio'));
-    const active = els.find(el => !el.paused) || els[0] || null;
+    const active = els.find(el => !el.paused && !el.ended) || els.find(el => (el.currentTime || 0) > 0) || els[0] || null;
     if (cmd === 'toggle' && active) {
       if (active.paused) active.play().catch(()=>{});
       else active.pause();
@@ -1074,16 +1140,82 @@ const char* pageUtilitiesScriptSource() {
       active.currentTime = Math.max(0, (active.currentTime || 0) - 10);
     } else if (cmd === 'fwd' && active) {
       active.currentTime = Math.min(active.duration || 1e9, (active.currentTime || 0) + 10);
+    } else if (cmd === 'volume' && active && typeof argVal === 'number') {
+      active.volume = Math.max(0, Math.min(1, argVal));
+    } else if (cmd === 'seekTo' && active && typeof argVal === 'number' && Number.isFinite(active.duration)) {
+      active.currentTime = Math.max(0, Math.min(active.duration, argVal));
     }
-    const videoSrc = (els.find(el => el.tagName === 'VIDEO') || {}).currentSrc || '';
+    const msMeta = (navigator.mediaSession && navigator.mediaSession.metadata) ? navigator.mediaSession.metadata : null;
+    const msTitle = (msMeta && msMeta.title) ? (msMeta.artist ? (msMeta.title + ' — ' + msMeta.artist) : msMeta.title) : '';
+    const videoEl = els.find(el => el.tagName === 'VIDEO') || active;
+    const videoSrc = (videoEl && (videoEl.currentSrc || videoEl.src)) ? (videoEl.currentSrc || videoEl.src) : '';
     return JSON.stringify({
       hasMedia: !!active,
-      playing: active ? !active.paused : false,
+      playing: active ? (!active.paused && !active.ended) : false,
       muted: active ? !!active.muted : false,
+      volume: active ? (typeof active.volume === 'number' ? active.volume : 1) : 1,
       currentTime: active ? (active.currentTime || 0) : 0,
       duration: (active && Number.isFinite(active.duration)) ? active.duration : 0,
-      title: document.title || location.hostname || 'Web Media',
-      videoSrc: videoSrc
+      title: msTitle || document.title || location.hostname || 'Web Media',
+      host: location.hostname || '',
+      videoSrc: videoSrc,
+      mediaCount: els.length
+    });
+  };
+
+  window.__lynxionExtractMediaList = function() {
+    const items = [];
+    const seen = new Set();
+    function pushItem(label, url, quality, kind) {
+      if (!url || typeof url !== 'string') return;
+      if (url.startsWith('blob:') && items.some(x => x.kind === 'ytdlp')) return;
+      const key = quality + '|' + url;
+      if (seen.has(key)) return;
+      seen.add(key);
+      items.push({ label: label, url: url, quality: quality || 'Auto', kind: kind || 'direct' });
+    }
+    const pageUrl = location.href;
+    const host = (location.hostname || '').toLowerCase();
+    // 1. Collect active <video> and <audio> elements + nested <source> tags
+    document.querySelectorAll('video, audio').forEach((el, idx) => {
+      const isVid = el.tagName === 'VIDEO';
+      const w = el.videoWidth || 0;
+      const h = el.videoHeight || 0;
+      const q = isVid ? (h > 0 ? (h + 'p') : 'Video') : 'Audio';
+      const cur = el.currentSrc || el.src || '';
+      if (cur && !cur.startsWith('blob:')) {
+        pushItem((isVid ? 'Playing Video #' : 'Playing Audio #') + (idx + 1) + ' (' + q + ')', cur, q, isVid ? 'video' : 'audio');
+      }
+      el.querySelectorAll('source').forEach((s) => {
+        if (s.src && !s.src.startsWith('blob:')) {
+          const sq = s.getAttribute('label') || s.getAttribute('res') || s.type || q;
+          pushItem((isVid ? 'Stream ' : 'Audio ') + sq, s.src, String(sq), isVid ? 'video' : 'audio');
+        }
+      });
+    });
+    // 2. Scan recent media resource URLs loaded by page
+    try {
+      performance.getEntriesByType('resource').forEach((e) => {
+        const u = e.name || '';
+        if (/\.(mp4|m4v|webm|m3u8|mp3|m4a|ogg|aac)(\?|#|$)/i.test(u) && !u.includes('init.mp4')) {
+          const extMatch = u.match(/\.([a-z0-9]{3,4})(?:\?|#|$)/i);
+          const ext = extMatch ? extMatch[1].toUpperCase() : 'MEDIA';
+          pushItem('Detected ' + ext + ' stream', u, ext, 'resource');
+        }
+      });
+    } catch (_) {}
+    // 3. Always provide yt-dlp / multi-quality page extraction options for video sites or playing pages
+    if (/youtube\.com|youtu\.be|twitch\.tv|vimeo\.com|tiktok\.com|reddit\.com|x\.com|twitter\.com/i.test(host) ||
+        document.querySelector('video, audio')) {
+      pushItem('Best Video + Audio (1080p MP4 via yt-dlp)', pageUrl, '1080p', 'ytdlp-1080');
+      pushItem('Balanced HD (720p MP4 via yt-dlp)', pageUrl, '720p', 'ytdlp-720');
+      pushItem('Data Saver (480p MP4 via yt-dlp)', pageUrl, '480p', 'ytdlp-480');
+      pushItem('Audio Only (M4A/MP3 via yt-dlp)', pageUrl, 'Audio', 'ytdlp-audio');
+    }
+    return JSON.stringify({
+      pageTitle: document.title || location.hostname || 'Page Media',
+      pageUrl: pageUrl,
+      options: items.slice(0, 12)
     });
   };
 })();

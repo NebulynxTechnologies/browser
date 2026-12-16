@@ -38,7 +38,18 @@ std::string buildMediaPlayerPopupHtml(
     const BrowserState& state,
     const std::string& trackTitle = {},
     const std::string& trackSrc = {},
-    bool isPlaying = false);
+    bool isPlaying = false,
+    double currentTime = 0.0,
+    double duration = 0.0,
+    bool muted = false,
+    double volume = 0.8);
+
+// Renders toolbar Media Downloader selectable quality/stream popup HTML
+std::string buildMediaDownloaderPopupHtml(
+    const BrowserState& state,
+    const std::string& pageTitle,
+    const std::string& pageUrl,
+    const std::string& optionsJsonArray);
 
 // Renders Tab Crash & Offline / Error pages
 std::string buildTabCrashHtml(const std::string& failingUrl, const std::string& errorCode, const std::string& details);
