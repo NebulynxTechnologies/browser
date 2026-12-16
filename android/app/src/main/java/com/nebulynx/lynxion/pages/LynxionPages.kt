@@ -106,6 +106,12 @@ body { background: var(--bg); color: var(--text); min-height: 100vh; padding: 18
 .seg button { background: var(--elev); color: var(--text); border: 1px solid var(--border); border-radius: 999px; padding: 6px 12px; font-size: 12px; }
 .seg button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
 input.field, select.field, textarea.field { width: 100%; background: var(--elev); color: var(--text); border: 1px solid var(--border); border-radius: 12px; padding: 9px 12px; font-size: 13.5px; margin-top: 6px; }
+.ntp-media { width:100%; max-width:520px; margin-top:18px; background:var(--surface); border:1px solid var(--border); border-radius:18px; padding:12px 14px; display:flex; align-items:center; justify-content:space-between; gap:10px; text-align:left; }
+.m-btn { background:var(--elev); color:var(--text); border:1px solid var(--border); border-radius:999px; padding:7px 11px; font-size:12px; font-weight:600; cursor:pointer; }
+.cust-sheet { display:none; width:100%; max-width:520px; margin-top:14px; background:var(--surface); border:1px solid var(--border); border-radius:20px; padding:16px; text-align:left; }
+.cust-sheet.open { display:block; }
+.cust-sw { width:26px; height:26px; border-radius:50%; border:2px solid transparent; cursor:pointer; }
+.cust-sw.active { border-color:var(--text); transform:scale(1.1); }
 </style>
 </head>
 <body>
@@ -156,6 +162,23 @@ function render() {
         <a class="tile" href="https://github.com"><div class="tile-ico">G</div>GitHub</a>
         <a class="tile" href="lynxion://settings"><div class="tile-ico">S</div>Settings</a>
       </div>` : "";
+    const mpHtml = (STATE.settings.mediaPlayerEnabled && STATE.settings.showNtpMediaPlayer) ? `
+      <div class="ntp-media">
+        <div style="min-width:0;flex:1;">
+          <div style="font-size:13.5px;font-weight:700;">Lynxion Media Player</div>
+          <div style="font-size:11.5px;color:var(--muted);">Control active web media or open player popup</div>
+        </div>
+        <div style="display:flex;gap:6px;">
+          <button type="button" class="m-btn" onclick="ipc({type:'mediaPlayerCmd',action:'seekBack'})">&#9664;&#9664;</button>
+          <button type="button" class="m-btn" onclick="ipc({type:'mediaPlayerCmd',action:'toggle'})">&#9654;</button>
+          <button type="button" class="m-btn" onclick="ipc({type:'mediaPlayerCmd',action:'seekFwd'})">&#9654;&#9654;</button>
+          <button type="button" class="m-btn" onclick="ipc({type:'mediaPlayerCmd',action:'openPopup'})">&#9835;</button>
+        </div>
+      </div>` : "";
+    const accOpts = [
+      { id:'blue', hex:'#3B82F6' }, { id:'purple', hex:'#8B5CF6' }, { id:'pink', hex:'#EC4899' },
+      { id:'red', hex:'#EF4444' }, { id:'orange', hex:'#F59E0B' }, { id:'green', hex:'#10B981' }, { id:'graphite', hex:'#71717A' }
+    ];
     root.innerHTML = `
       <div class="ntp-hero">
         <img class="ntp-logo" src="${'$'}{LOGO_URI}" alt="Lynxion" />
@@ -164,11 +187,32 @@ function render() {
           <button class="ntp-go" type="submit">&#8594;</button>
         </form>
         ${'$'}{scHtml}
-        <div style="margin-top:26px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap;">
+        ${'$'}{mpHtml}
+        <div style="margin-top:24px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
           <span class="badge">Gecko Engine</span>
           <span class="badge">${'$'}{STATE.blockedTotal} Blocked</span>
           <button class="pill-btn" onclick="go('lynxion://shields')">Shields</button>
+          <button class="pill-btn" onclick="document.getElementById('custSheet').classList.toggle('open')">&#9998; Customize Lynxion</button>
           <button class="pill-btn" onclick="go('lynxion://settings')">Settings</button>
+        </div>
+        <div class="cust-sheet" id="custSheet">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+            <strong style="font-size:15px;">Customize Lynxion</strong>
+            <button type="button" class="m-btn" onclick="document.getElementById('custSheet').classList.remove('open')">&times;</button>
+          </div>
+          <div class="sec-label" style="margin-top:4px;">Theme</div>
+          <div class="seg" style="margin-bottom:12px;">
+            <button class="${'$'}{STATE.settings.themeMode==='system'?'active':''}" onclick="setSetting('themeMode','system').then(()=>go('lynxion://newtab'))">System</button>
+            <button class="${'$'}{STATE.settings.themeMode==='dark'?'active':''}" onclick="setSetting('themeMode','dark').then(()=>go('lynxion://newtab'))">Dark</button>
+            <button class="${'$'}{STATE.settings.themeMode==='light'?'active':''}" onclick="setSetting('themeMode','light').then(()=>go('lynxion://newtab'))">Light</button>
+          </div>
+          <div class="sec-label">Accent Color</div>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+            ${'$'}{accOpts.map(a => `<button type="button" class="cust-sw ${'$'}{STATE.settings.accentColor===a.id?'active':''}" style="background:${'$'}{a.hex};" onclick="setSetting('accentColor','${'$'}{a.id}').then(()=>go('lynxion://newtab'))"></button>`).join("")}
+          </div>
+          ${'$'}{toggleHtml("showNtpShortcuts", "Show Shortcuts", "Display quick tiles on New Tab")}
+          ${'$'}{toggleHtml("accentTint", "Accent Tint Chrome", "Tint browser backdrop with accent color")}
+          ${'$'}{STATE.settings.mediaPlayerEnabled ? toggleHtml("showNtpMediaPlayer", "New Tab Media Player", "Show synced media controls card on New Tab") : ""}
         </div>
       </div>`;
     document.getElementById("ntpForm").onsubmit = (e) => {
@@ -176,6 +220,9 @@ function render() {
       const q = document.getElementById("ntpInput").value.trim();
       if (q) go(q);
     };
+    root.querySelectorAll("input[data-setting]").forEach((cb) => {
+      cb.onchange = () => setSetting(cb.dataset.setting, cb.checked).then(() => go('lynxion://newtab'));
+    });
     return;
   }
 
@@ -259,14 +306,14 @@ function render() {
       `<div class="row" style="display:block;"><div class="row-title">Create New Profile</div><input id="newProfName" class="field" placeholder="Profile name..." /><div style="margin-top:8px;"><button class="pill-primary" onclick="const n=document.getElementById('newProfName').value.trim(); if(n) ipc({type:'createProfile',name:n}).then(()=>go('lynxion://profiles'))">Create Profile</button></div></div></div>`;
   } else if (ROUTE === "bookmarks") {
     body += `<div class="sec-label">Bookmarks (${'$'}{STATE.bookmarks.length})</div><div class="card">` +
-      (STATE.bookmarks.length ? STATE.bookmarks.map(b => `<div class="row" onclick="go('${'$'}{b.url.replace(/'/g,"\\'")}')"><div><div class="row-title">${'$'}{b.title}</div><div class="row-desc">${'$'}{b.url}</div></div><span>&#8594;</span></div>`).join("") : `<div class="row"><div class="row-desc">No bookmarks yet. Tap ☆ inside the bottom omnibox.</div></div>`) +
+      (STATE.bookmarks.length ? STATE.bookmarks.map(b => `<div class="row"><div style="flex:1;min-width:0;" onclick="go('${'$'}{b.url.replace(/'/g,"\\'")}')"><div class="row-title">${'$'}{b.title}</div><div class="row-desc">${'$'}{b.url}</div></div><button class="pill-btn" onclick="ipc({type:'removeBookmark',url:'${'$'}{b.url.replace(/'/g,"\\'")}' }).then(()=>go('lynxion://bookmarks'))">Delete</button></div>`).join("") : `<div class="row"><div class="row-desc">No bookmarks yet. Tap ☆ inside the menu to bookmark a page.</div></div>`) +
       `</div>`;
   } else if (ROUTE === "history") {
     body += `<div class="sec-label">History (${'$'}{STATE.history.length})</div><div style="margin-bottom:10px;"><button class="pill-btn" onclick="ipc({type:'clearHistory'}).then(()=>go('lynxion://history'))">Clear History</button></div><div class="card">` +
       (STATE.history.length ? STATE.history.map(h => `<div class="row" onclick="go('${'$'}{h.url.replace(/'/g,"\\'")}')"><div><div class="row-title">${'$'}{h.title}</div><div class="row-desc">${'$'}{h.url}</div></div><span>&#8594;</span></div>`).join("") : `<div class="row"><div class="row-desc">No history recorded yet.</div></div>`) +
       `</div>`;
   } else if (ROUTE === "downloads") {
-    body += `<div class="sec-label">Downloads (${'$'}{STATE.downloads.length})</div><div class="card">` +
+    body += `<div class="sec-label">Downloads (${'$'}{STATE.downloads.length})</div><div style="margin-bottom:10px;"><button class="pill-btn" onclick="ipc({type:'clearDownloads'}).then(()=>go('lynxion://downloads'))">Clear List</button></div><div class="card">` +
       (STATE.downloads.length ? STATE.downloads.map(d => `<div class="row"><div><div class="row-title">${'$'}{d.filename}</div><div class="row-desc">${'$'}{d.url}</div></div><span class="badge">${'$'}{d.status}</span></div>`).join("") : `<div class="row"><div class="row-desc">No downloads yet.</div></div>`) +
       `</div>`;
   } else if (ROUTE === "passwords") {
@@ -309,29 +356,40 @@ render();
 
     fun buildErrorHtml(context: Context, isCrash: Boolean, url: String, detail: String, light: Boolean): String {
         val sym = assetBase64DataUri(context, if (light) "symbolic_light.png" else "symbolic_dark.png", "image/png")
-        val bg = if (light) "#F4F4F6" else "#141416"
-        val fg = if (light) "#16161A" else "#F4F4F6"
-        val muted = if (light) "#6B6B76" else "#9A9AA4"
+        val bg = if (light) "#F4F4F6" else "#18181B"
+        val fg = if (light) "#16161A" else "#FFFFFF"
+        val muted = if (light) "#6B6B76" else "#A1A1AA"
+        val cardBg = if (light) "#FFFFFF" else "#232328"
         val btnBg = if (light) "#16161A" else "#FFFFFF"
-        val btnFg = if (light) "#FFFFFF" else "#141416"
+        val btnFg = if (light) "#FFFFFF" else "#18181B"
         val heading = if (isCrash) "oops! it seems like your tab has crashed." else "not connected to the internet."
         val sub = if (isCrash) "Error Code: ${esc(detail)}" else "Please reconnect to the internet to browse the world wide web."
+        val detailsBtn = if (isCrash) """<button class="btn-sec" onclick="document.getElementById('detBox').classList.toggle('open')">Details</button>""" else ""
+        val detailsBox = if (isCrash) """<div id="detBox" class="det"><strong>Target URL:</strong> ${esc(url)}<br/><strong>Recovery:</strong> Isolated Gecko content process terminated; tap Reload to respawn cleanly.</div>""" else ""
         return """
 <!DOCTYPE html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 body { background:$bg; color:$fg; font-family:system-ui,sans-serif; display:flex; align-items:center; justify-content:center; min-height:92vh; padding:28px; }
-.box { max-width:440px; width:100%; }
-img { width:48px; height:48px; margin-bottom:18px; }
-h1 { font-size:24px; line-height:1.25; margin-bottom:10px; }
-p { color:$muted; font-size:13.5px; margin-bottom:20px; }
-button { background:$btnBg; color:$btnFg; border:none; border-radius:999px; padding:11px 24px; font-weight:700; font-size:14px; }
+.box { max-width:460px; width:100%; }
+img { width:56px; height:56px; margin-bottom:20px; }
+h1 { font-size:26px; line-height:1.22; margin-bottom:10px; font-weight:600; }
+p { color:$muted; font-size:13.5px; margin-bottom:22px; }
+.actions { display:flex; gap:10px; flex-wrap:wrap; }
+.btn-pri { background:$btnBg; color:$btnFg; border:none; border-radius:999px; padding:10px 24px; font-weight:700; font-size:14px; }
+.btn-sec { background:transparent; color:$fg; border:1.5px solid $muted; border-radius:999px; padding:9px 22px; font-weight:600; font-size:14px; }
+.det { display:none; margin-top:16px; padding:12px 14px; background:$cardBg; border-radius:12px; font-size:12.5px; color:$muted; line-height:1.5; }
+.det.open { display:block; }
 </style></head>
 <body><div class="box">
   <img src="$sym" />
   <h1>$heading</h1>
   <p>$sub</p>
-  <button onclick="location.href='${esc(url.ifBlank { "lynxion://newtab" })}'">Reload</button>
+  <div class="actions">
+    <button class="btn-pri" onclick="location.href='${esc(url.ifBlank { "lynxion://newtab" })}'">Reload</button>
+    $detailsBtn
+  </div>
+  $detailsBox
 </div></body></html>
 """.trimIndent()
     }
@@ -357,6 +415,7 @@ button { background:$btnBg; color:$btnFg; border:none; border-radius:999px; padd
             put("showHomeButton", s.showHomeButton)
             put("searchEngine", s.searchEngine)
             put("showNtpShortcuts", s.showNtpShortcuts)
+            put("showNtpMediaPlayer", s.showNtpMediaPlayer)
             put("saveCookiesAndData", s.saveCookiesAndData)
             put("clearOnExit", s.clearOnExit)
             put("httpsOnlyMode", s.httpsOnlyMode)
@@ -374,6 +433,7 @@ button { background:$btnBg; color:$btnFg; border:none; border-radius:999px; padd
             put("tabGridColumns", s.tabGridColumns)
             put("readerViewExperiment", s.readerViewExperiment)
             put("mediaDownloader", s.mediaDownloader)
+            put("mediaPlayerEnabled", s.mediaPlayerEnabled)
             put("drmSupport", s.drmSupport)
             put("desktopModeDefault", s.desktopModeDefault)
             put("extensionsEnabled", s.extensionsEnabled)

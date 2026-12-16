@@ -109,6 +109,16 @@ class LynxionStorage(private val context: Context) {
         loadActiveProfileData()
     }
 
+    fun deleteProfile(id: String): Boolean {
+        if (profiles.size <= 1 || id == activeProfileId) return false
+        val removed = profiles.removeAll { it.id == id }
+        if (removed) {
+            saveProfiles()
+            try { File(File(rootDir, "profiles"), id).deleteRecursively() } catch (_: Exception) {}
+        }
+        return removed
+    }
+
     private fun loadActiveProfileData() {
         val dir = profileDir(activeProfileId)
         settings = LynxionSettings()
@@ -125,6 +135,14 @@ class LynxionStorage(private val context: Context) {
                 settings.restoreSessionOnStartup = o.optBoolean("restoreSessionOnStartup", settings.restoreSessionOnStartup)
                 settings.defaultPageZoom = o.optDouble("defaultPageZoom", settings.defaultPageZoom)
                 settings.smoothScrolling = o.optBoolean("smoothScrolling", settings.smoothScrolling)
+                settings.loadsImages = o.optBoolean("loadsImages", settings.loadsImages)
+                settings.backgroundTabThrottling = o.optBoolean("backgroundTabThrottling", settings.backgroundTabThrottling)
+                settings.dnsPrefetch = o.optBoolean("dnsPrefetch", settings.dnsPrefetch)
+                settings.preferredLanguage = o.optString("preferredLanguage", settings.preferredLanguage)
+                settings.minimumFontSize = o.optInt("minimumFontSize", settings.minimumFontSize)
+                settings.reduceMotion = o.optBoolean("reduceMotion", settings.reduceMotion)
+                settings.highContrastWeb = o.optBoolean("highContrastWeb", settings.highContrastWeb)
+                settings.askWhereToSave = o.optBoolean("askWhereToSave", settings.askWhereToSave)
                 settings.saveCookiesAndData = o.optBoolean("saveCookiesAndData", settings.saveCookiesAndData)
                 settings.clearOnExit = o.optBoolean("clearOnExit", settings.clearOnExit)
                 settings.cookiePolicy = o.optString("cookiePolicy", settings.cookiePolicy)
@@ -151,11 +169,13 @@ class LynxionStorage(private val context: Context) {
                 settings.showNtpShortcuts = o.optBoolean("showNtpShortcuts", settings.showNtpShortcuts)
                 settings.showNtpMediaPlayer = o.optBoolean("showNtpMediaPlayer", settings.showNtpMediaPlayer)
                 settings.readerViewExperiment = o.optBoolean("readerViewExperiment", settings.readerViewExperiment)
+                settings.extraCommandPalette = o.optBoolean("extraCommandPalette", settings.extraCommandPalette)
                 settings.mediaDownloader = o.optBoolean("mediaDownloader", settings.mediaDownloader)
                 settings.mediaPlayerEnabled = o.optBoolean("mediaPlayerEnabled", settings.mediaPlayerEnabled)
                 settings.drmSupport = o.optBoolean("drmSupport", settings.drmSupport)
                 settings.desktopModeDefault = o.optBoolean("desktopModeDefault", settings.desktopModeDefault)
                 settings.extensionsEnabled = o.optBoolean("extensionsEnabled", settings.extensionsEnabled)
+                settings.remoteDebugging = o.optBoolean("remoteDebugging", settings.remoteDebugging)
                 settings.tabGridColumns = o.optInt("tabGridColumns", settings.tabGridColumns).coerceIn(2, 3)
                 settings.autoUpdateEnabled = o.optBoolean("autoUpdateEnabled", settings.autoUpdateEnabled)
                 blockedAdsTotal = o.optLong("blockedAdsTotal", 0L)
@@ -213,6 +233,14 @@ class LynxionStorage(private val context: Context) {
             put("restoreSessionOnStartup", settings.restoreSessionOnStartup)
             put("defaultPageZoom", settings.defaultPageZoom)
             put("smoothScrolling", settings.smoothScrolling)
+            put("loadsImages", settings.loadsImages)
+            put("backgroundTabThrottling", settings.backgroundTabThrottling)
+            put("dnsPrefetch", settings.dnsPrefetch)
+            put("preferredLanguage", settings.preferredLanguage)
+            put("minimumFontSize", settings.minimumFontSize)
+            put("reduceMotion", settings.reduceMotion)
+            put("highContrastWeb", settings.highContrastWeb)
+            put("askWhereToSave", settings.askWhereToSave)
             put("saveCookiesAndData", settings.saveCookiesAndData)
             put("clearOnExit", settings.clearOnExit)
             put("cookiePolicy", settings.cookiePolicy)
@@ -239,11 +267,13 @@ class LynxionStorage(private val context: Context) {
             put("showNtpShortcuts", settings.showNtpShortcuts)
             put("showNtpMediaPlayer", settings.showNtpMediaPlayer)
             put("readerViewExperiment", settings.readerViewExperiment)
+            put("extraCommandPalette", settings.extraCommandPalette)
             put("mediaDownloader", settings.mediaDownloader)
             put("mediaPlayerEnabled", settings.mediaPlayerEnabled)
             put("drmSupport", settings.drmSupport)
             put("desktopModeDefault", settings.desktopModeDefault)
             put("extensionsEnabled", settings.extensionsEnabled)
+            put("remoteDebugging", settings.remoteDebugging)
             put("tabGridColumns", settings.tabGridColumns)
             put("autoUpdateEnabled", settings.autoUpdateEnabled)
             put("blockedAdsTotal", blockedAdsTotal)
@@ -264,6 +294,14 @@ class LynxionStorage(private val context: Context) {
                 "restoreSessionOnStartup" -> settings.restoreSessionOnStartup = patch.optBoolean(k, settings.restoreSessionOnStartup)
                 "defaultPageZoom" -> settings.defaultPageZoom = patch.optDouble(k, settings.defaultPageZoom)
                 "smoothScrolling" -> settings.smoothScrolling = patch.optBoolean(k, settings.smoothScrolling)
+                "loadsImages" -> settings.loadsImages = patch.optBoolean(k, settings.loadsImages)
+                "backgroundTabThrottling" -> settings.backgroundTabThrottling = patch.optBoolean(k, settings.backgroundTabThrottling)
+                "dnsPrefetch" -> settings.dnsPrefetch = patch.optBoolean(k, settings.dnsPrefetch)
+                "preferredLanguage" -> settings.preferredLanguage = patch.optString(k, settings.preferredLanguage)
+                "minimumFontSize" -> settings.minimumFontSize = patch.optInt(k, settings.minimumFontSize)
+                "reduceMotion" -> settings.reduceMotion = patch.optBoolean(k, settings.reduceMotion)
+                "highContrastWeb" -> settings.highContrastWeb = patch.optBoolean(k, settings.highContrastWeb)
+                "askWhereToSave" -> settings.askWhereToSave = patch.optBoolean(k, settings.askWhereToSave)
                 "saveCookiesAndData" -> settings.saveCookiesAndData = patch.optBoolean(k, settings.saveCookiesAndData)
                 "clearOnExit" -> settings.clearOnExit = patch.optBoolean(k, settings.clearOnExit)
                 "cookiePolicy" -> settings.cookiePolicy = patch.optString(k, settings.cookiePolicy)
@@ -290,11 +328,13 @@ class LynxionStorage(private val context: Context) {
                 "showNtpShortcuts" -> settings.showNtpShortcuts = patch.optBoolean(k, settings.showNtpShortcuts)
                 "showNtpMediaPlayer" -> settings.showNtpMediaPlayer = patch.optBoolean(k, settings.showNtpMediaPlayer)
                 "readerViewExperiment" -> settings.readerViewExperiment = patch.optBoolean(k, settings.readerViewExperiment)
+                "extraCommandPalette" -> settings.extraCommandPalette = patch.optBoolean(k, settings.extraCommandPalette)
                 "mediaDownloader" -> settings.mediaDownloader = patch.optBoolean(k, settings.mediaDownloader)
                 "mediaPlayerEnabled" -> settings.mediaPlayerEnabled = patch.optBoolean(k, settings.mediaPlayerEnabled)
                 "drmSupport" -> settings.drmSupport = patch.optBoolean(k, settings.drmSupport)
                 "desktopModeDefault" -> settings.desktopModeDefault = patch.optBoolean(k, settings.desktopModeDefault)
                 "extensionsEnabled" -> settings.extensionsEnabled = patch.optBoolean(k, settings.extensionsEnabled)
+                "remoteDebugging" -> settings.remoteDebugging = patch.optBoolean(k, settings.remoteDebugging)
                 "tabGridColumns" -> settings.tabGridColumns = patch.optInt(k, settings.tabGridColumns).coerceIn(2, 3)
                 "autoUpdateEnabled" -> settings.autoUpdateEnabled = patch.optBoolean(k, settings.autoUpdateEnabled)
             }
@@ -317,6 +357,67 @@ class LynxionStorage(private val context: Context) {
     }
 
     fun isBookmarked(url: String): Boolean = bookmarks.any { it.url == url }
+
+    fun removeBookmark(url: String) {
+        bookmarks.removeAll { it.url == url }
+        saveBookmarks()
+    }
+
+    fun resetSettingsToDefaults() {
+        settings = LynxionSettings()
+        saveSettings()
+    }
+
+    fun isHostShieldsPaused(host: String): Boolean {
+        val h = host.trim().lowercase()
+        if (h.isEmpty()) return false
+        return settings.shieldsPausedHosts.lines().any { it.trim().lowercase() == h }
+    }
+
+    fun setHostShieldsPaused(host: String, paused: Boolean) {
+        val h = host.trim().lowercase()
+        if (h.isEmpty()) return
+        val lines = settings.shieldsPausedHosts.lines().map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toMutableSet()
+        if (paused) lines.add(h) else lines.remove(h)
+        settings.shieldsPausedHosts = lines.sorted().joinToString("\n")
+        saveSettings()
+    }
+
+    fun saveSessionUrls(urls: List<String>) {
+        val clean = urls.filter { it.isNotBlank() && !it.startsWith("data:") }
+        val arr = JSONArray()
+        clean.forEach { arr.put(it) }
+        File(profileDir(activeProfileId), "session.json").writeText(arr.toString())
+    }
+
+    fun loadSavedSessionUrls(): List<String> {
+        val f = File(profileDir(activeProfileId), "session.json")
+        if (!f.exists()) return emptyList()
+        return try {
+            val arr = JSONArray(f.readText())
+            (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { u -> u.isNotBlank() } }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun clearDownloads() {
+        downloads.clear()
+        File(profileDir(activeProfileId), "downloads.json").writeText("[]")
+    }
+
+    fun requestClearData(mask: Long) {
+        val prefs = context.getSharedPreferences("lynxion_runtime_flags", Context.MODE_PRIVATE)
+        val cur = prefs.getLong("clear_mask", 0L)
+        prefs.edit().putLong("clear_mask", cur or mask).apply()
+    }
+
+    fun consumeClearDataMask(): Long {
+        val prefs = context.getSharedPreferences("lynxion_runtime_flags", Context.MODE_PRIVATE)
+        val cur = prefs.getLong("clear_mask", 0L)
+        if (cur != 0L) prefs.edit().putLong("clear_mask", 0L).apply()
+        return cur
+    }
 
     fun saveBookmarks() {
         val arr = JSONArray()

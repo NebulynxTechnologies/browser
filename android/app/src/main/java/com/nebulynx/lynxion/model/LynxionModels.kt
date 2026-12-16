@@ -6,7 +6,7 @@ import org.mozilla.geckoview.GeckoSession
 
 data class LynxionSettings(
     var themeMode: String = "system",          // "dark", "light", "system"
-    var accentColor: String = "blue",          // "blue", "violet", "emerald", "amber", "rose"
+    var accentColor: String = "blue",          // "blue", "purple", "pink", "red", "orange", "yellow", "green", "graphite"
     var accentTint: Boolean = false,
     var showHomeButton: Boolean = false,
     var compactDockOnScroll: Boolean = true,
@@ -14,6 +14,16 @@ data class LynxionSettings(
     var restoreSessionOnStartup: Boolean = false,
     var defaultPageZoom: Double = 1.0,
     var smoothScrolling: Boolean = true,
+    var loadsImages: Boolean = true,
+
+    // Performance, Languages & Accessibility
+    var backgroundTabThrottling: Boolean = true,
+    var dnsPrefetch: Boolean = false,
+    var preferredLanguage: String = "en-US",
+    var minimumFontSize: Int = 0,
+    var reduceMotion: Boolean = false,
+    var highContrastWeb: Boolean = false,
+    var askWhereToSave: Boolean = false,
 
     // Privacy & LibreWolf defaults (cookies & data saved by default with toggles)
     var saveCookiesAndData: Boolean = true,
@@ -32,7 +42,7 @@ data class LynxionSettings(
 
     // Adblock (uBO / Brave / Opera)
     var adblockEnabled: Boolean = true,
-    var adblockLevel: String = "standard",     // standard, aggressive
+    var adblockLevel: String = "standard",     // standard, aggressive, off
     var cosmeticFiltering: Boolean = true,
     var antiAdblockDefusal: Boolean = true,
     var trackerAndCnameBlocking: Boolean = true,
@@ -48,11 +58,13 @@ data class LynxionSettings(
     var showNtpShortcuts: Boolean = true,
     var showNtpMediaPlayer: Boolean = false,
     var readerViewExperiment: Boolean = false,
+    var extraCommandPalette: Boolean = true,
     var mediaDownloader: Boolean = false,
     var mediaPlayerEnabled: Boolean = false,
     var drmSupport: Boolean = false,
     var desktopModeDefault: Boolean = false,
     var extensionsEnabled: Boolean = false,
+    var remoteDebugging: Boolean = false,
     var tabGridColumns: Int = 2,
     var autoUpdateEnabled: Boolean = true
 )
@@ -134,10 +146,13 @@ object LynxionTheme {
     const val GITHUB_RELEASES_HTML = "https://github.com/NebulynxTechnologies/browser/releases"
 
     fun resolveAccent(name: String): Pair<Int, String> = when (name.lowercase()) {
-        "violet" -> Color.parseColor("#8B5CF6") to "#8B5CF6"
-        "emerald" -> Color.parseColor("#10B981") to "#10B981"
-        "amber" -> Color.parseColor("#F59E0B") to "#F59E0B"
-        "rose" -> Color.parseColor("#F43F5E") to "#F43F5E"
+        "purple", "violet" -> Color.parseColor("#8B5CF6") to "#8B5CF6"
+        "pink", "rose" -> Color.parseColor("#EC4899") to "#EC4899"
+        "red" -> Color.parseColor("#EF4444") to "#EF4444"
+        "orange", "amber" -> Color.parseColor("#F59E0B") to "#F59E0B"
+        "yellow" -> Color.parseColor("#EAB308") to "#EAB308"
+        "green", "emerald" -> Color.parseColor("#10B981") to "#10B981"
+        "graphite" -> Color.parseColor("#71717A") to "#71717A"
         else -> Color.parseColor("#3B82F6") to "#3B82F6"
     }
 

@@ -28,6 +28,26 @@ const STRIP_QUERY_KEYS = [
   "msclkid", "mc_cid", "mc_eid", "igshid", "_hsenc", "_hsmi", "mkt_tok"
 ];
 
+let customBlockDomains = [];
+let customAllowDomains = [];
+
+function rebuildCustomFilterLists() {
+  customBlockDomains = [];
+  customAllowDomains = [];
+  const raw = String(config.customFilters || "");
+  for (const lineRaw of raw.split(/\r?\n/)) {
+    const line = lineRaw.trim().toLowerCase();
+    if (!line || line.startsWith("!") || line.includes("##")) continue;
+    if (line.startsWith("@@||")) {
+      const dom = line.slice(4).split(/[\^\/\$]/)[0];
+      if (dom) customAllowDomains.push(dom);
+    } else if (line.startsWith("||")) {
+      const dom = line.slice(2).split(/[\^\/\$]/)[0];
+      if (dom) customBlockDomains.push(dom);
+    }
+  }
+}
+
 function hostMatches(host, list) {
   for (let i = 0; i < list.length; i++) {
     const d = list[i];
@@ -51,12 +71,13 @@ async function syncConfig() {
     const res = await browser.runtime.sendNativeMessage(NATIVE_APP, { type: "getShieldsConfig" });
     if (res && typeof res === "object") {
       config = Object.assign(config, res);
+      rebuildCustomFilterLists();
     }
   } catch (_) {}
 }
 
 syncConfig();
-setInterval(syncConfig, 4000);
+setInterval(syncConfig, 3500);
 
 browser.webRequest.onBeforeRequest.addListener(
   function(details) {
@@ -65,10 +86,12 @@ browser.webRequest.onBeforeRequest.addListener(
       if (u.protocol !== "http:" && u.protocol !== "https:") return {};
 
       const initiator = details.originUrl || details.documentUrl || details.url;
-      if (!config.adblockEnabled || isPaused(initiator)) return {};
+      if (!config.adblockEnabled || config.adblockLevel === "off" || isPaused(initiator)) return {};
 
       const host = u.hostname.toLowerCase();
-      if (hostMatches(host, AD_DOMAINS)) {
+      if (hostMatches(host, customAllowDomains)) return {};
+
+      if (hostMatches(host, customBlockDomains) || hostMatches(host, AD_DOMAINS)) {
         browser.runtime.sendNativeMessage(NATIVE_APP, { type: "adblockHit", url: details.url }).catch(() => {});
         return { cancel: true };
       }

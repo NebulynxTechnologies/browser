@@ -17,7 +17,29 @@
     }
   });
 
-  // Apply cosmetic CSS & anti-adblock + LibreWolf RFP from native config
+  function isHostPaused(host, pausedList) {
+    if (!host || !pausedList) return false;
+    const h = host.toLowerCase();
+    return pausedList.some(d => h === d || h.endsWith("." + d));
+  }
+
+  function extractCustomCosmeticCss(rawFilters, host) {
+    const selectors = [];
+    for (const lineRaw of String(rawFilters || "").split(/\r?\n/)) {
+      const line = lineRaw.trim();
+      if (!line || line.startsWith("!")) continue;
+      const idx = line.indexOf("##");
+      if (idx < 0) continue;
+      const domPart = line.slice(0, idx).trim().toLowerCase();
+      const sel = line.slice(idx + 2).trim();
+      if (!sel) continue;
+      if (!domPart || domPart.split(",").some(d => host === d.trim() || host.endsWith("." + d.trim()))) {
+        selectors.push(sel);
+      }
+    }
+    return selectors.length ? (selectors.join(",") + " { display: none !important; height: 0 !important; }") : "";
+  }
+
   browser.runtime.sendNativeMessage(NATIVE_APP, { type: "getShieldsConfig" }).then((cfg) => {
     if (!cfg || typeof cfg !== "object") return;
     if (document.documentElement && document.documentElement.dataset &&
@@ -25,10 +47,15 @@
       return;
     }
 
-    if (cfg.adblockEnabled && cfg.cosmeticFiltering) {
+    const curHost = (location.hostname || "").toLowerCase();
+    const paused = isHostPaused(curHost, cfg.pausedHosts || []);
+    const shieldsActive = cfg.adblockEnabled && cfg.adblockLevel !== "off" && !paused;
+
+    // 1. Cosmetic Filtering + Custom ##rules
+    if (shieldsActive && cfg.cosmeticFiltering) {
       const style = document.createElement("style");
       style.id = "__lynxion_cosmetic";
-      style.textContent = `
+      let css = `
         .adsbygoogle, ins.adsbygoogle, [id^="google_ads_"], [id^="div-gpt-ad"],
         .ad-banner, .ad-container, .ad-wrapper, .ad-slot, .taboola-widget, .OUTBRAIN,
         iframe[src*="doubleclick.net"], iframe[src*="googlesyndication.com"],
@@ -38,42 +65,111 @@
           overflow: hidden !important;
         }
       `;
+      css += extractCustomCosmeticCss(cfg.customFilters, curHost);
+      style.textContent = css;
       (document.head || document.documentElement).appendChild(style);
     }
 
-    if (cfg.adblockEnabled && cfg.antiAdblockDefusal) {
+    // 2. Appearance & Accessibility CSS (Zoom, Min Font, Reduce Motion, High Contrast, Hide Images)
+    let pageCss = "";
+    if (cfg.reduceMotion) {
+      pageCss += "*, *::before, *::after { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }\n";
+    }
+    if (cfg.highContrastWeb) {
+      pageCss += "html { filter: contrast(1.18) saturate(1.08); }\n";
+    }
+    if (cfg.loadsImages === false) {
+      pageCss += "img, picture, video[poster] { opacity: 0 !important; }\n";
+    }
+    if (cfg.minimumFontSize && cfg.minimumFontSize > 0) {
+      pageCss += `body, p, li, span, td, div { font-size: max(1em, ${cfg.minimumFontSize}px); }\n`;
+    }
+    if (cfg.defaultPageZoom && Math.abs(cfg.defaultPageZoom - 1.0) > 0.03) {
+      pageCss += `html { zoom: ${cfg.defaultPageZoom}; }\n`;
+    }
+    if (pageCss) {
+      const st = document.createElement("style");
+      st.id = "__lynxion_a11y";
+      st.textContent = pageCss;
+      (document.head || document.documentElement).appendChild(st);
+    }
+
+    // 3. Referrer Trimming
+    if (cfg.referrerTrimming) {
       try {
-        const s = document.createElement("script");
-        s.textContent = `
-          try {
-            window.canRunAds = true;
-            window.isAdBlockActive = false;
-            window.adBlockDetected = false;
-            if (!window.adsbygoogle) window.adsbygoogle = { loaded: true, push: function(){} };
-          } catch (_) {}
-        `;
-        (document.head || document.documentElement).appendChild(s);
-        s.remove();
+        const meta = document.createElement("meta");
+        meta.name = "referrer";
+        meta.content = "strict-origin-when-cross-origin";
+        (document.head || document.documentElement).appendChild(meta);
       } catch (_) {}
     }
 
+    // 4. Page-context Privacy & Anti-Adblock Hardening
+    const injectPieces = [];
+    if (shieldsActive && cfg.antiAdblockDefusal) {
+      injectPieces.push(`
+        window.canRunAds = true;
+        window.isAdBlockActive = false;
+        window.adBlockDetected = false;
+        if (!window.adsbygoogle) window.adsbygoogle = { loaded: true, push: function(){} };
+      `);
+    }
+    if (cfg.doNotTrack || cfg.resistFingerprinting) {
+      injectPieces.push(`
+        Object.defineProperty(Navigator.prototype, 'doNotTrack', { get: () => '1', configurable: true });
+        Object.defineProperty(Navigator.prototype, 'globalPrivacyControl', { get: () => true, configurable: true });
+      `);
+    }
     if (cfg.resistFingerprinting) {
+      injectPieces.push(`
+        Object.defineProperty(Navigator.prototype, 'hardwareConcurrency', { get: () => 4, configurable: true });
+      `);
+    }
+    if (cfg.spoofTimezoneUtc) {
+      injectPieces.push(`
+        Date.prototype.getTimezoneOffset = function() { return 0; };
+        const _origRO = Intl.DateTimeFormat.prototype.resolvedOptions;
+        Intl.DateTimeFormat.prototype.resolvedOptions = function() {
+          const r = _origRO.apply(this, arguments);
+          r.timeZone = 'UTC';
+          return r;
+        };
+      `);
+    }
+    if (cfg.blockBatteryAndSensors) {
+      injectPieces.push(`
+        if (navigator.getBattery) navigator.getBattery = () => Promise.reject(new DOMException('Blocked by Lynxion', 'NotAllowedError'));
+        if (navigator.getGamepads) navigator.getGamepads = () => [];
+      `);
+    }
+    if (cfg.blockWebRtcLeak) {
+      injectPieces.push(`
+        if (window.RTCPeerConnection) {
+          const _OrigRTC = window.RTCPeerConnection;
+          window.RTCPeerConnection = function(conf, cons) {
+            conf = Object.assign({}, conf || {}, { iceTransportPolicy: 'relay', iceServers: [] });
+            return new _OrigRTC(conf, cons);
+          };
+          window.RTCPeerConnection.prototype = _OrigRTC.prototype;
+        }
+      `);
+    }
+    if (cfg.blockPing) {
+      injectPieces.push(`
+        if (navigator.sendBeacon) navigator.sendBeacon = () => false;
+      `);
+    }
+    if (injectPieces.length > 0) {
       try {
         const s = document.createElement("script");
-        s.textContent = `
-          try {
-            Object.defineProperty(Navigator.prototype, 'hardwareConcurrency', { get: () => 4, configurable: true });
-            Object.defineProperty(Navigator.prototype, 'doNotTrack', { get: () => '1', configurable: true });
-            Object.defineProperty(Navigator.prototype, 'globalPrivacyControl', { get: () => true, configurable: true });
-          } catch (_) {}
-        `;
+        s.textContent = "(function(){ try { " + injectPieces.join("\n") + " } catch(_){} })();";
         (document.head || document.documentElement).appendChild(s);
         s.remove();
       } catch (_) {}
     }
   }).catch(() => {});
 
-  // Password form capture for DPAPI/Keystore encrypted vault
+  // Password form capture for Keystore encrypted vault
   document.addEventListener("submit", (e) => {
     try {
       const form = e.target;
@@ -90,6 +186,36 @@
       }
     } catch (_) {}
   }, true);
+
+  // Media Player Bridge for active page <video> and <audio> elements
+  window.__lynxionMediaAction = function(action, val) {
+    const els = Array.from(document.querySelectorAll("video, audio"));
+    if (!els.length) return false;
+    const primary = els.find(el => !el.paused) || els[0];
+    if (action === "toggle") {
+      if (primary.paused) primary.play().catch(() => {});
+      else primary.pause();
+    } else if (action === "seekBack") {
+      primary.currentTime = Math.max(0, (primary.currentTime || 0) - 10);
+    } else if (action === "seekFwd") {
+      primary.currentTime = (primary.currentTime || 0) + 10;
+    } else if (action === "mute") {
+      primary.muted = !primary.muted;
+    } else if (action === "volume" && typeof val === "number") {
+      primary.volume = Math.max(0, Math.min(1, val));
+    }
+    return true;
+  };
+
+  // Extract downloadable media sources from active page for Media Downloader
+  window.__lynxionExtractMedia = function() {
+    const found = new Set();
+    document.querySelectorAll("video, audio, source").forEach(el => {
+      const u = el.currentSrc || el.src;
+      if (u && (u.startsWith("http://") || u.startsWith("https://"))) found.add(u);
+    });
+    return Array.from(found);
+  };
 
   // Reader View toggle helper callable from native Kotlin
   window.__lynxionToggleReaderView = function() {

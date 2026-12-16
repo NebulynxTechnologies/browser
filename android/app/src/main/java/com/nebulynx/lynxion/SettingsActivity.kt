@@ -4,11 +4,13 @@ import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Bundle
 import android.text.Editable
 import android.text.TextWatcher
@@ -26,6 +28,7 @@ import com.nebulynx.lynxion.model.LynxionTheme
 import com.nebulynx.lynxion.model.ThemePalette
 import com.nebulynx.lynxion.storage.LynxionStorage
 import org.json.JSONObject
+import org.mozilla.geckoview.StorageController
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
@@ -38,6 +41,7 @@ class SettingsActivity : AppCompatActivity() {
 
     private lateinit var storage: LynxionStorage
     private lateinit var settingsRoot: LinearLayout
+    private lateinit var settingsStatusBarScrim: View
     private lateinit var settingsTopBar: LinearLayout
     private lateinit var btnSettingsBack: TextView
     private lateinit var tvNavTitle: TextView
@@ -54,6 +58,14 @@ class SettingsActivity : AppCompatActivity() {
 
     private var outfitTypeface: Typeface? = null
 
+    private data class SettingsSearchEntry(
+        val title: String,
+        val subtitle: String,
+        val route: String,
+        val iconRes: Int,
+        val badge: String = ""
+    )
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -63,6 +75,7 @@ class SettingsActivity : AppCompatActivity() {
         outfitTypeface = ResourcesCompat.getFont(this, R.font.outfit)
 
         settingsRoot = findViewById(R.id.settingsRoot)
+        settingsStatusBarScrim = findViewById(R.id.settingsStatusBarScrim)
         settingsTopBar = findViewById(R.id.settingsTopBar)
         btnSettingsBack = findViewById(R.id.btnSettingsBack)
         tvNavTitle = findViewById(R.id.tvNavTitle)
@@ -72,17 +85,23 @@ class SettingsActivity : AppCompatActivity() {
         etSettingsSearch = findViewById(R.id.etSettingsSearch)
         settingsListHost = findViewById(R.id.settingsListHost)
 
+        // Dedicated top scrim keeps Settings top bar and scrolled content clear of the status bar
         ViewCompat.setOnApplyWindowInsetsListener(settingsRoot) { _, insets ->
             val sys = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val d = density()
+            settingsStatusBarScrim.layoutParams = settingsStatusBarScrim.layoutParams.apply {
+                height = sys.top
+            }
             settingsTopBar.setPadding(
-                (12 * density()).toInt(),
-                sys.top + (6 * density()).toInt(),
-                (14 * density()).toInt(),
-                (4 * density()).toInt()
+                (12 * d).toInt(),
+                (6 * d).toInt(),
+                (14 * d).toInt(),
+                (6 * d).toInt()
             )
             settingsScroll.setPadding(0, 0, 0, sys.bottom)
             insets
         }
+        ViewCompat.requestApplyInsets(settingsRoot)
 
         val initialRoute = intent.getStringExtra(EXTRA_ROUTE)?.lowercase()?.ifBlank { "root" } ?: "root"
         if (initialRoute != "root") {
@@ -128,9 +147,10 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
-    private fun iosPalette(): Triple<Int, Int, Int> {
-        val light = isLightTheme()
-        val canvas = if (light) Color.parseColor("#F2F2F7") else Color.parseColor("#000000")
+    private fun iosPalette(pal: ThemePalette): Triple<Int, Int, Int> {
+        val light = pal.light
+        val baseCanvas = if (light) Color.parseColor("#F2F2F7") else Color.parseColor("#000000")
+        val canvas = if (storage.settings.accentTint) pal.bgPrimary else baseCanvas
         val cardBg = if (light) Color.parseColor("#FFFFFF") else Color.parseColor("#1C1C1E")
         val sep = if (light) Color.parseColor("#E5E5EA") else Color.parseColor("#38383A")
         return Triple(canvas, cardBg, sep)
@@ -157,16 +177,31 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
+    private fun openUrlInBrowser(url: String) {
+        val i = Intent(this, MainActivity::class.java).apply {
+            action = Intent.ACTION_VIEW
+            data = Uri.parse(url)
+        }
+        startActivity(i)
+        finish()
+    }
+
+    @Suppress("DEPRECATION")
     private fun render() {
         val pal = palette()
-        val (canvasBg, cardBg, sepCol) = iosPalette()
+        val (canvasBg, cardBg, sepCol) = iosPalette(pal)
         val d = density()
 
         window.statusBarColor = canvasBg
         window.navigationBarColor = canvasBg
-        WindowCompat.getInsetsController(window, settingsRoot).isAppearanceLightStatusBars = pal.light
+        WindowCompat.getInsetsController(window, settingsRoot).apply {
+            isAppearanceLightStatusBars = pal.light
+            isAppearanceLightNavigationBars = pal.light
+        }
 
         settingsRoot.setBackgroundColor(canvasBg)
+        settingsStatusBarScrim.setBackgroundColor(canvasBg)
+        settingsTopBar.setBackgroundColor(canvasBg)
         btnSettingsBack.setTextColor(pal.accentColor)
         btnSettingsDone.setTextColor(pal.accentColor)
         tvNavTitle.setTextColor(pal.textPrimary)
@@ -197,25 +232,45 @@ class SettingsActivity : AppCompatActivity() {
             "root" -> renderRoot(pal, cardBg, sepCol)
             "appearance" -> renderAppearance(pal, cardBg, sepCol)
             "search" -> renderSearchEngine(pal, cardBg, sepCol)
+            "performance" -> renderPerformance(pal, cardBg, sepCol)
+            "startup" -> renderStartup(pal, cardBg, sepCol)
             "privacy" -> renderPrivacy(pal, cardBg, sepCol)
             "shields" -> renderShields(pal, cardBg, sepCol)
             "profiles" -> renderProfiles(pal, cardBg, sepCol)
             "passwords" -> renderPasswords(pal, cardBg, sepCol)
             "addresses" -> renderAddresses(pal, cardBg, sepCol)
+            "bookmarks" -> renderBookmarks(pal, cardBg, sepCol)
+            "history" -> renderHistory(pal, cardBg, sepCol)
+            "downloads" -> renderDownloads(pal, cardBg, sepCol)
+            "languages" -> renderLanguages(pal, cardBg, sepCol)
+            "accessibility" -> renderAccessibility(pal, cardBg, sepCol)
+            "extensions" -> renderExtensions(pal, cardBg, sepCol)
             "experiments" -> renderExperiments(pal, cardBg, sepCol)
+            "system" -> renderSystem(pal, cardBg, sepCol)
+            "reset" -> renderReset(pal, cardBg, sepCol)
             "about" -> renderAbout(pal, cardBg, sepCol)
         }
     }
 
     private fun routeTitle(r: String): String = when (r) {
-        "appearance" -> "Appearance"
+        "appearance" -> "Appearance & Behavior"
         "search" -> "Search Engine"
+        "performance" -> "Performance"
+        "startup" -> "On Startup"
         "privacy" -> "Privacy & Security"
         "shields" -> "Shields & Adblock"
         "profiles" -> "Profiles"
         "passwords" -> "Passwords"
         "addresses" -> "Addresses"
+        "bookmarks" -> "Bookmarks"
+        "history" -> "History"
+        "downloads" -> "Downloads"
+        "languages" -> "Languages"
+        "accessibility" -> "Accessibility"
+        "extensions" -> "Extensions"
         "experiments" -> "Experiments"
+        "system" -> "System"
+        "reset" -> "Reset Settings"
         "about" -> "About Lynxion"
         else -> "Settings"
     }
@@ -223,6 +278,7 @@ class SettingsActivity : AppCompatActivity() {
     private fun renderRoot(pal: ThemePalette, cardBg: Int, sepCol: Int) {
         val d = density()
         val prof = storage.activeProfile()
+        val s = storage.settings
 
         // 1. iOS Top Profile Hero Card
         val heroCard = makeCard(cardBg, sepCol)
@@ -270,45 +326,82 @@ class SettingsActivity : AppCompatActivity() {
         heroCard.addView(heroRow)
         settingsListHost.addView(heroCard)
 
-        // 2. General & Appearance group
-        addSectionLabel("GENERAL", pal)
+        // 2. General & Behavior (desktop sidebar parity with icons, no icon background)
+        addSectionLabel("APPEARANCE & BEHAVIOR", pal)
         val genCard = makeCard(cardBg, sepCol)
-        addNavRow(genCard, "Appearance & Behavior", null, themeLabel(storage.settings.themeMode), pal, sepCol, isLast = false) {
+        addNavRow(genCard, "Appearance & Behavior", null, themeLabel(s.themeMode), pal, sepCol, isLast = false, iconRes = R.drawable.ic_set_appearance) {
             pushRoute("appearance")
         }
-        addNavRow(genCard, "Search Engine", null, storage.settings.searchEngine, pal, sepCol, isLast = false) {
+        addNavRow(genCard, "Search Engine", null, s.searchEngine, pal, sepCol, isLast = false, iconRes = R.drawable.ic_set_search) {
             pushRoute("search")
         }
-        addToggleRow(genCard, "Auto-Minimize Bottom Bar", "Collapse to sleek URL bar while scrolling", storage.settings.compactDockOnScroll, pal, sepCol, isLast = true) {
+        addNavRow(genCard, "Performance", null, if (s.backgroundTabThrottling) "Balanced" else "Max", pal, sepCol, isLast = false, iconRes = R.drawable.ic_set_performance) {
+            pushRoute("performance")
+        }
+        addNavRow(genCard, "On Startup", null, if (s.restoreSessionOnStartup) "Restore Tabs" else "New Tab", pal, sepCol, isLast = false, iconRes = R.drawable.ic_set_startup) {
+            pushRoute("startup")
+        }
+        addToggleRow(genCard, "Auto-Minimize Bottom Bar", "Collapse to sleek URL bar while scrolling", s.compactDockOnScroll, pal, sepCol, isLast = true) {
             storage.settings.compactDockOnScroll = it
             storage.saveSettings()
         }
         settingsListHost.addView(genCard)
 
-        // 3. Privacy, Shields & Vaults group
+        // 3. Privacy, Shields & Vaults
         addSectionLabel("PRIVACY & VAULTS", pal)
         val privCard = makeCard(cardBg, sepCol)
-        addNavRow(privCard, "Privacy & Security", null, if (storage.settings.saveCookiesAndData) "Balanced" else "Strict", pal, sepCol, isLast = false) {
+        addNavRow(privCard, "Privacy & Security", null, if (s.saveCookiesAndData) "Balanced" else "Strict", pal, sepCol, isLast = false, iconRes = R.drawable.ic_set_privacy) {
             pushRoute("privacy")
         }
-        addNavRow(privCard, "Shields & Adblock", null, if (storage.settings.adblockEnabled) "${storage.blockedAdsTotal} Blocked" else "Paused", pal, sepCol, isLast = false) {
+        addNavRow(privCard, "Shields & Adblock", null, if (s.adblockEnabled) "${storage.blockedAdsTotal} Blocked" else "Paused", pal, sepCol, isLast = false, iconRes = R.drawable.ic_set_shields) {
             pushRoute("shields")
         }
-        addNavRow(privCard, "Passwords", null, "${storage.passwords.size}", pal, sepCol, isLast = false) {
+        addNavRow(privCard, "Passwords", null, "${storage.passwords.size}", pal, sepCol, isLast = false, iconRes = R.drawable.ic_set_passwords) {
             pushRoute("passwords")
         }
-        addNavRow(privCard, "Addresses", null, "${storage.addresses.size}", pal, sepCol, isLast = true) {
+        addNavRow(privCard, "Addresses", null, "${storage.addresses.size}", pal, sepCol, isLast = true, iconRes = R.drawable.ic_set_addresses) {
             pushRoute("addresses")
         }
         settingsListHost.addView(privCard)
 
-        // 4. Advanced & About group
+        // 4. Content, Data & Accessibility
+        addSectionLabel("CONTENT & DATA", pal)
+        val dataCard = makeCard(cardBg, sepCol)
+        addNavRow(dataCard, "Bookmarks", null, "${storage.bookmarks.size}", pal, sepCol, isLast = false, iconRes = R.drawable.ic_set_bookmarks) {
+            pushRoute("bookmarks")
+        }
+        addNavRow(dataCard, "History", null, "${storage.history.size}", pal, sepCol, isLast = false, iconRes = R.drawable.ic_set_history) {
+            pushRoute("history")
+        }
+        addNavRow(dataCard, "Downloads", null, "${storage.downloads.size}", pal, sepCol, isLast = false, iconRes = R.drawable.ic_set_downloads) {
+            pushRoute("downloads")
+        }
+        addNavRow(dataCard, "Languages", null, s.preferredLanguage, pal, sepCol, isLast = false, iconRes = R.drawable.ic_set_languages) {
+            pushRoute("languages")
+        }
+        addNavRow(dataCard, "Accessibility", null, "${(s.defaultPageZoom * 100).toInt()}%", pal, sepCol, isLast = !s.extensionsEnabled, iconRes = R.drawable.ic_set_accessibility) {
+            pushRoute("accessibility")
+        }
+        if (s.extensionsEnabled) {
+            addNavRow(dataCard, "Extensions", null, "Active", pal, sepCol, isLast = true, iconRes = R.drawable.ic_set_extensions) {
+                pushRoute("extensions")
+            }
+        }
+        settingsListHost.addView(dataCard)
+
+        // 5. System, Reset & About
         addSectionLabel("SYSTEM", pal)
         val sysCard = makeCard(cardBg, sepCol)
-        addNavRow(sysCard, "Experiments", null, "${storage.settings.tabGridColumns}-Col Grid", pal, sepCol, isLast = false) {
+        addNavRow(sysCard, "Experiments", null, "${s.tabGridColumns}-Col Grid", pal, sepCol, isLast = false, iconRes = R.drawable.ic_set_experiments) {
             pushRoute("experiments")
         }
-        addNavRow(sysCard, "About Nebulynx Lynxion", null, "v${LynxionTheme.VERSION}", pal, sepCol, isLast = true) {
+        addNavRow(sysCard, "System", null, "Gecko", pal, sepCol, isLast = false, iconRes = R.drawable.ic_set_system) {
+            pushRoute("system")
+        }
+        addNavRow(sysCard, "Reset Settings", null, "", pal, sepCol, isLast = false, iconRes = R.drawable.ic_set_reset) {
+            pushRoute("reset")
+        }
+        addNavRow(sysCard, "About Nebulynx Lynxion", null, "v${LynxionTheme.VERSION}", pal, sepCol, isLast = true, iconRes = R.drawable.ic_set_about) {
             pushRoute("about")
         }
         settingsListHost.addView(sysCard)
@@ -317,17 +410,32 @@ class SettingsActivity : AppCompatActivity() {
     private fun renderSearchResults(pal: ThemePalette, cardBg: Int, sepCol: Int) {
         addSectionLabel("RESULTS", pal)
         val card = makeCard(cardBg, sepCol)
-        val entries = listOf(
-            Triple("Appearance & Behavior", "Theme, Accent Color, Home Button", "appearance"),
-            Triple("Search Engine", storage.settings.searchEngine, "search"),
-            Triple("Privacy & Security", "Cookies, HTTPS-Only, Fingerprinting", "privacy"),
-            Triple("Shields & Adblock", "uBlock / Brave / Opera Blocker", "shields"),
-            Triple("Profiles", storage.activeProfile().name, "profiles"),
-            Triple("Passwords", "${storage.passwords.size} stored", "passwords"),
-            Triple("Addresses", "${storage.addresses.size} stored", "addresses"),
-            Triple("Experiments", "Tab Grid, Reader View, DRM, Media", "experiments"),
-            Triple("About Nebulynx Lynxion", "Version ${LynxionTheme.VERSION} · ${LynxionTheme.STAGE_LABEL}", "about")
-        ).filter { it.first.lowercase().contains(searchQuery) || it.second.lowercase().contains(searchQuery) }
+        val all = mutableListOf(
+            SettingsSearchEntry("Appearance & Behavior", "Theme, Accent Color, Home Button, Zoom", "appearance", R.drawable.ic_set_appearance),
+            SettingsSearchEntry("Search Engine", storage.settings.searchEngine, "search", R.drawable.ic_set_search),
+            SettingsSearchEntry("Performance", "Background Tab Throttling, DNS Prefetch, Smooth Scroll", "performance", R.drawable.ic_set_performance),
+            SettingsSearchEntry("On Startup", "Restore previous session tabs or open New Tab", "startup", R.drawable.ic_set_startup),
+            SettingsSearchEntry("Privacy & Security", "Cookies, HTTPS-Only, WebRTC, Fingerprinting, Clear Data", "privacy", R.drawable.ic_set_privacy),
+            SettingsSearchEntry("Shields & Adblock", "uBlock / Brave / Opera Blocker, Filters, Paused Sites", "shields", R.drawable.ic_set_shields),
+            SettingsSearchEntry("Profiles", storage.activeProfile().name, "profiles", R.drawable.ic_set_profiles),
+            SettingsSearchEntry("Passwords", "${storage.passwords.size} stored (Keystore AES-GCM)", "passwords", R.drawable.ic_set_passwords),
+            SettingsSearchEntry("Addresses", "${storage.addresses.size} stored (Keystore AES-GCM)", "addresses", R.drawable.ic_set_addresses),
+            SettingsSearchEntry("Bookmarks", "${storage.bookmarks.size} saved sites", "bookmarks", R.drawable.ic_set_bookmarks),
+            SettingsSearchEntry("History", "${storage.history.size} visited pages", "history", R.drawable.ic_set_history),
+            SettingsSearchEntry("Downloads", "${storage.downloads.size} downloads", "downloads", R.drawable.ic_set_downloads),
+            SettingsSearchEntry("Languages", storage.settings.preferredLanguage, "languages", R.drawable.ic_set_languages),
+            SettingsSearchEntry("Accessibility", "Reduce Motion, High Contrast, Font Size, Page Zoom", "accessibility", R.drawable.ic_set_accessibility),
+            SettingsSearchEntry("Experiments", "Tab Grid, Command Palette, Reader View, Media, DRM", "experiments", R.drawable.ic_set_experiments),
+            SettingsSearchEntry("System", "Remote Debugging, Feature Shortcuts", "system", R.drawable.ic_set_system),
+            SettingsSearchEntry("Reset Settings", "Restore all preferences to defaults", "reset", R.drawable.ic_set_reset),
+            SettingsSearchEntry("About Nebulynx Lynxion", "Version ${LynxionTheme.VERSION} · ${LynxionTheme.STAGE_LABEL}", "about", R.drawable.ic_set_about)
+        )
+        if (storage.settings.extensionsEnabled) {
+            all.add(SettingsSearchEntry("Extensions", "Built-in Lynxion Shields Engine", "extensions", R.drawable.ic_set_extensions))
+        }
+        val entries = all.filter {
+            it.title.lowercase().contains(searchQuery) || it.subtitle.lowercase().contains(searchQuery)
+        }
 
         if (entries.isEmpty()) {
             val empty = TextView(this).apply {
@@ -340,8 +448,8 @@ class SettingsActivity : AppCompatActivity() {
             card.addView(empty)
         } else {
             entries.forEachIndexed { idx, e ->
-                addNavRow(card, e.first, e.second, "", pal, sepCol, isLast = idx == entries.lastIndex) {
-                    pushRoute(e.third)
+                addNavRow(card, e.title, e.subtitle, e.badge, pal, sepCol, isLast = idx == entries.lastIndex, iconRes = e.iconRes) {
+                    pushRoute(e.route)
                 }
             }
         }
@@ -363,9 +471,26 @@ class SettingsActivity : AppCompatActivity() {
 
         addSectionLabel("ACCENT COLOR", pal)
         val accCard = makeCard(cardBg, sepCol)
-        val accents = listOf("blue" to "Blue", "violet" to "Violet", "emerald" to "Emerald", "amber" to "Amber", "rose" to "Rose")
+        val accents = listOf(
+            "blue" to "Blue",
+            "purple" to "Purple",
+            "pink" to "Pink",
+            "red" to "Red",
+            "orange" to "Orange",
+            "yellow" to "Yellow",
+            "green" to "Green",
+            "graphite" to "Graphite"
+        )
         accents.forEachIndexed { i, (k, label) ->
-            addChoiceRow(accCard, label, storage.settings.accentColor == k, pal, sepCol, i == accents.lastIndex) {
+            val currentAcc = when (storage.settings.accentColor.lowercase()) {
+                "violet" -> "purple"
+                "emerald" -> "green"
+                "amber" -> "orange"
+                "rose" -> "pink"
+                else -> storage.settings.accentColor.lowercase()
+            }
+            val (dotColor, _) = LynxionTheme.resolveAccent(k)
+            addChoiceRow(accCard, label, currentAcc == k, pal, sepCol, i == accents.lastIndex, swatchColor = dotColor) {
                 storage.settings.accentColor = k
                 storage.saveSettings()
                 render()
@@ -373,22 +498,51 @@ class SettingsActivity : AppCompatActivity() {
         }
         settingsListHost.addView(accCard)
 
-        addSectionLabel("NAVIGATION & TINT", pal)
+        addSectionLabel("TOOLBAR & TABS", pal)
         val navCard = makeCard(cardBg, sepCol)
-        addToggleRow(navCard, "Accent Tint", "Tint browser & settings surfaces with accent color", storage.settings.accentTint, pal, sepCol, isLast = false) {
+        addToggleRow(navCard, "Accent Tint Chrome", "Tint browser & settings surfaces with accent color", storage.settings.accentTint, pal, sepCol, isLast = false) {
             storage.settings.accentTint = it
             storage.saveSettings()
             render()
         }
-        addToggleRow(navCard, "Auto-Minimize Bottom Dock", "Collapse URL bar on page scroll", storage.settings.compactDockOnScroll, pal, sepCol, isLast = false) {
+        addToggleRow(navCard, "Show Home Button in Bottom Bar", "Display a Home icon inside the bottom URL pill", storage.settings.showHomeButton, pal, sepCol, isLast = false) {
+            storage.settings.showHomeButton = it
+            storage.saveSettings()
+        }
+        addToggleRow(navCard, "Auto-Minimize Bottom Dock", "Collapse URL bar smoothly when scrolling web pages", storage.settings.compactDockOnScroll, pal, sepCol, isLast = false) {
             storage.settings.compactDockOnScroll = it
             storage.saveSettings()
         }
-        addToggleRow(navCard, "Show New Tab Shortcuts", "Quick tiles on lynxion://newtab", storage.settings.showNtpShortcuts, pal, sepCol, isLast = true) {
+        addToggleRow(navCard, "Show New Tab Shortcuts", "Display quick shortcut tiles on lynxion://newtab", storage.settings.showNtpShortcuts, pal, sepCol, isLast = true) {
             storage.settings.showNtpShortcuts = it
             storage.saveSettings()
         }
         settingsListHost.addView(navCard)
+
+        addSectionLabel("PAGE RENDERING & TYPOGRAPHY", pal)
+        val pageCard = makeCard(cardBg, sepCol)
+        addToggleRow(pageCard, "Load Images Automatically", "Load photos and media automatically on web pages", storage.settings.loadsImages, pal, sepCol, isLast = false) {
+            storage.settings.loadsImages = it
+            storage.saveSettings()
+        }
+        addToggleRow(pageCard, "Smooth Scrolling", "Enable smooth inertial scrolling in GeckoView", storage.settings.smoothScrolling, pal, sepCol, isLast = true) {
+            storage.settings.smoothScrolling = it
+            storage.saveSettings()
+        }
+        settingsListHost.addView(pageCard)
+
+        addSectionLabel("DEFAULT PAGE ZOOM", pal)
+        val zoomCard = makeCard(cardBg, sepCol)
+        val zooms = listOf(0.9 to "90%", 1.0 to "100% (Default)", 1.1 to "110%", 1.25 to "125%", 1.5 to "150%")
+        zooms.forEachIndexed { i, (z, label) ->
+            val selected = kotlin.math.abs(storage.settings.defaultPageZoom - z) < 0.04
+            addChoiceRow(zoomCard, label, selected, pal, sepCol, i == zooms.lastIndex) {
+                storage.settings.defaultPageZoom = z
+                storage.saveSettings()
+                render()
+            }
+        }
+        settingsListHost.addView(zoomCard)
     }
 
     private fun renderSearchEngine(pal: ThemePalette, cardBg: Int, sepCol: Int) {
@@ -405,6 +559,40 @@ class SettingsActivity : AppCompatActivity() {
         settingsListHost.addView(card)
     }
 
+    private fun renderPerformance(pal: ThemePalette, cardBg: Int, sepCol: Int) {
+        addSectionLabel("MEMORY & SPEED", pal)
+        val card = makeCard(cardBg, sepCol)
+        addToggleRow(card, "Throttle Inactive Background Tabs", "Reduce background CPU/timer activity on non-visible tabs", storage.settings.backgroundTabThrottling, pal, sepCol, false) {
+            storage.settings.backgroundTabThrottling = it
+            storage.saveSettings()
+        }
+        addToggleRow(card, "Preload Pages & Speculative DNS", "Pre-resolve links in background (lower privacy)", storage.settings.dnsPrefetch, pal, sepCol, false) {
+            storage.settings.dnsPrefetch = it
+            storage.saveSettings()
+        }
+        addToggleRow(card, "Smooth Scrolling", "Enable smooth animated scroll physics across tabs", storage.settings.smoothScrolling, pal, sepCol, true) {
+            storage.settings.smoothScrolling = it
+            storage.saveSettings()
+        }
+        settingsListHost.addView(card)
+    }
+
+    private fun renderStartup(pal: ThemePalette, cardBg: Int, sepCol: Int) {
+        addSectionLabel("STARTUP BEHAVIOR", pal)
+        val card = makeCard(cardBg, sepCol)
+        addChoiceRow(card, "Open the New Tab page", !storage.settings.restoreSessionOnStartup, pal, sepCol, false) {
+            storage.settings.restoreSessionOnStartup = false
+            storage.saveSettings()
+            render()
+        }
+        addChoiceRow(card, "Continue where you left off", storage.settings.restoreSessionOnStartup, pal, sepCol, true) {
+            storage.settings.restoreSessionOnStartup = true
+            storage.saveSettings()
+            render()
+        }
+        settingsListHost.addView(card)
+    }
+
     private fun renderPrivacy(pal: ThemePalette, cardBg: Int, sepCol: Int) {
         addSectionLabel("DATA & COOKIES", pal)
         val c1 = makeCard(cardBg, sepCol)
@@ -412,39 +600,113 @@ class SettingsActivity : AppCompatActivity() {
             storage.settings.saveCookiesAndData = it
             storage.saveSettings()
         }
-        addToggleRow(c1, "Clear History & Caches on Exit", "Scrub history when closing Lynxion", storage.settings.clearOnExit, pal, sepCol, true) {
+        addToggleRow(c1, "Clear History & Caches on Exit", "Scrub history & caches when closing Lynxion", storage.settings.clearOnExit, pal, sepCol, true) {
             storage.settings.clearOnExit = it
             storage.saveSettings()
         }
         settingsListHost.addView(c1)
 
-        addSectionLabel("LIBREWOLF ANTI-TRACKING", pal)
+        addSectionLabel("COOKIE POLICY", pal)
+        val cPol = makeCard(cardBg, sepCol)
+        val policies = listOf(
+            "block_third_party" to "Block Third-Party Cookies",
+            "allow_all" to "Allow All Cookies",
+            "block_all" to "Block All Cookies"
+        )
+        policies.forEachIndexed { i, (k, label) ->
+            addChoiceRow(cPol, label, storage.settings.cookiePolicy == k, pal, sepCol, i == policies.lastIndex) {
+                storage.settings.cookiePolicy = k
+                storage.saveSettings()
+                render()
+            }
+        }
+        settingsListHost.addView(cPol)
+
+        addSectionLabel("NETWORK & TRACKING PROTECTION", pal)
         val c2 = makeCard(cardBg, sepCol)
-        addToggleRow(c2, "HTTPS-Only Mode", "Upgrade HTTP requests to HTTPS", storage.settings.httpsOnlyMode, pal, sepCol, false) {
+        addToggleRow(c2, "HTTPS-Only Mode", "Upgrade HTTP requests to HTTPS automatically", storage.settings.httpsOnlyMode, pal, sepCol, false) {
             storage.settings.httpsOnlyMode = it
             storage.saveSettings()
         }
-        addToggleRow(c2, "Strip Tracking Parameters", "Remove fbclid, gclid, utm_* params", storage.settings.stripTrackingParams, pal, sepCol, false) {
+        addToggleRow(c2, "Strip Tracking Parameters", "Remove fbclid, gclid, utm_* parameters", storage.settings.stripTrackingParams, pal, sepCol, false) {
             storage.settings.stripTrackingParams = it
             storage.saveSettings()
         }
-        addToggleRow(c2, "Resist Fingerprinting", "Mask hardwareConcurrency, DNT & GPC", storage.settings.resistFingerprinting, pal, sepCol, false) {
-            storage.settings.resistFingerprinting = it
+        addToggleRow(c2, "Strict Referrer Trimming", "Limit cross-origin Referer header leakage", storage.settings.referrerTrimming, pal, sepCol, false) {
+            storage.settings.referrerTrimming = it
             storage.saveSettings()
         }
-        addToggleRow(c2, "Block Ping & Beacons", "Drop navigator.sendBeacon tracking", storage.settings.blockPingAndBeacon, pal, sepCol, false) {
+        addToggleRow(c2, "Block Ping & Beacons", "Drop navigator.sendBeacon & <a ping> telemetry", storage.settings.blockPingAndBeacon, pal, sepCol, false) {
             storage.settings.blockPingAndBeacon = it
             storage.saveSettings()
         }
-        addToggleRow(c2, "Save Passwords (Keystore AES-GCM)", "Encrypt logins locally", storage.settings.savePasswords, pal, sepCol, false) {
-            storage.settings.savePasswords = it
-            storage.saveSettings()
-        }
-        addToggleRow(c2, "Save Addresses (Keystore AES-GCM)", "Encrypt contact addresses locally", storage.settings.saveAddresses, pal, sepCol, true) {
-            storage.settings.saveAddresses = it
+        addToggleRow(c2, "Send Global Privacy Control & DNT", "Advertise GPC = true and DNT = 1", storage.settings.doNotTrack, pal, sepCol, true) {
+            storage.settings.doNotTrack = it
             storage.saveSettings()
         }
         settingsListHost.addView(c2)
+
+        addSectionLabel("FINGERPRINTING & SENSOR HARDENING", pal)
+        val c3 = makeCard(cardBg, sepCol)
+        addToggleRow(c3, "Resist Fingerprinting", "Mask hardwareConcurrency, DNT & GPC", storage.settings.resistFingerprinting, pal, sepCol, false) {
+            storage.settings.resistFingerprinting = it
+            storage.saveSettings()
+        }
+        addToggleRow(c3, "Prevent WebRTC IP Leaks", "Harden RTCPeerConnection against local IP exposure", storage.settings.blockWebRtcLeak, pal, sepCol, false) {
+            storage.settings.blockWebRtcLeak = it
+            storage.saveSettings()
+        }
+        addToggleRow(c3, "Spoof Timezone to UTC", "Report UTC timezone offset and Intl timeZone = UTC", storage.settings.spoofTimezoneUtc, pal, sepCol, false) {
+            storage.settings.spoofTimezoneUtc = it
+            storage.saveSettings()
+        }
+        addToggleRow(c3, "Block Battery & Motion Sensors", "Disable Battery Status, Gamepads & orientation probes", storage.settings.blockBatteryAndSensors, pal, sepCol, false) {
+            storage.settings.blockBatteryAndSensors = it
+            storage.saveSettings()
+        }
+        addToggleRow(c3, "Enable JavaScript", "Allow websites to run scripts (disable for strict mode)", storage.settings.javascriptEnabled, pal, sepCol, true) {
+            storage.settings.javascriptEnabled = it
+            storage.saveSettings()
+        }
+        settingsListHost.addView(c3)
+
+        addSectionLabel("ENCRYPTED VAULT TOGGLES", pal)
+        val c4 = makeCard(cardBg, sepCol)
+        addToggleRow(c4, "Save Passwords (Keystore AES-GCM)", "Encrypt logins locally", storage.settings.savePasswords, pal, sepCol, false) {
+            storage.settings.savePasswords = it
+            storage.saveSettings()
+        }
+        addToggleRow(c4, "Save Addresses (Keystore AES-GCM)", "Encrypt contact addresses locally", storage.settings.saveAddresses, pal, sepCol, true) {
+            storage.settings.saveAddresses = it
+            storage.saveSettings()
+        }
+        settingsListHost.addView(c4)
+
+        addSectionLabel("CLEAR BROWSING DATA", pal)
+        val c5 = makeCard(cardBg, sepCol)
+        addNavRow(c5, "Clear Browsing History", null, "${storage.history.size}", pal, sepCol, false, R.drawable.ic_set_history) {
+            storage.clearHistory()
+            Toast.makeText(this, "History cleared", Toast.LENGTH_SHORT).show()
+            render()
+        }
+        addNavRow(c5, "Clear Cookies & Site Logins", null, "Clear", pal, sepCol, false, R.drawable.ic_set_privacy) {
+            storage.requestClearData(StorageController.ClearFlags.COOKIES or StorageController.ClearFlags.SITE_SETTINGS)
+            Toast.makeText(this, "Cookies queued for scrub", Toast.LENGTH_SHORT).show()
+        }
+        addNavRow(c5, "Clear All Profile Site Data & Caches", null, "Purge", pal, sepCol, true, R.drawable.ic_set_reset) {
+            AlertDialog.Builder(this)
+                .setTitle("Clear All Site Data?")
+                .setMessage("Clears cookies, caches, site storage, and history for the active profile.")
+                .setPositiveButton("Clear All") { _, _ ->
+                    storage.clearHistory()
+                    storage.requestClearData(StorageController.ClearFlags.ALL)
+                    Toast.makeText(this, "All site data cleared", Toast.LENGTH_SHORT).show()
+                    render()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+        settingsListHost.addView(c5)
     }
 
     private fun renderShields(pal: ThemePalette, cardBg: Int, sepCol: Int) {
@@ -462,42 +724,89 @@ class SettingsActivity : AppCompatActivity() {
             storage.settings.antiAdblockDefusal = it
             storage.saveSettings()
         }
-        addToggleRow(c1, "Tracker & CNAME Blocking", "Block analytics & telemetry endpoints", storage.settings.trackerAndCnameBlocking, pal, sepCol, true) {
+        addToggleRow(c1, "Tracker & CNAME Blocking", "Block analytics & telemetry endpoints", storage.settings.trackerAndCnameBlocking, pal, sepCol, false) {
             storage.settings.trackerAndCnameBlocking = it
+            storage.saveSettings()
+        }
+        addToggleRow(c1, "Block Ad Popups & Redirects", "Prevent unrequested popup tabs from ad domains", storage.settings.popupAndRedirectBlocking, pal, sepCol, true) {
+            storage.settings.popupAndRedirectBlocking = it
             storage.saveSettings()
         }
         settingsListHost.addView(c1)
 
         addSectionLabel("BLOCKING LEVEL", pal)
         val c2 = makeCard(cardBg, sepCol)
-        addChoiceRow(c2, "Standard", storage.settings.adblockLevel == "standard", pal, sepCol, false) {
+        addChoiceRow(c2, "Standard (Brave + EasyList)", storage.settings.adblockLevel == "standard", pal, sepCol, false) {
             storage.settings.adblockLevel = "standard"
             storage.saveSettings()
             render()
         }
-        addChoiceRow(c2, "Aggressive", storage.settings.adblockLevel == "aggressive", pal, sepCol, true) {
+        addChoiceRow(c2, "Aggressive (uBlock Strict)", storage.settings.adblockLevel == "aggressive", pal, sepCol, false) {
             storage.settings.adblockLevel = "aggressive"
             storage.saveSettings()
             render()
         }
+        addChoiceRow(c2, "Disabled", storage.settings.adblockLevel == "off", pal, sepCol, true) {
+            storage.settings.adblockLevel = "off"
+            storage.saveSettings()
+            render()
+        }
         settingsListHost.addView(c2)
+
+        addSectionLabel("ALLOWLIST & CUSTOM FILTERS", pal)
+        val c3 = makeCard(cardBg, sepCol)
+        addNavRow(c3, "Paused Sites Allowlist", "Hostnames with Shields paused", "${storage.settings.shieldsPausedHosts.lines().count { it.isNotBlank() }}", pal, sepCol, false) {
+            val et = EditText(this).apply {
+                setText(storage.settings.shieldsPausedHosts)
+                hint = "One hostname per line (e.g. example.com)"
+                minLines = 3
+            }
+            AlertDialog.Builder(this)
+                .setTitle("Paused Sites")
+                .setView(et)
+                .setPositiveButton("Save") { _, _ ->
+                    storage.settings.shieldsPausedHosts = et.text.toString()
+                    storage.saveSettings()
+                    render()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+        addNavRow(c3, "Custom uBlock / ABP Filters", "Supports ||domain.com^, @@||allow^, ##.selector", "${storage.settings.customFilters.lines().count { it.isNotBlank() }}", pal, sepCol, true) {
+            val et = EditText(this).apply {
+                setText(storage.settings.customFilters)
+                hint = "||ads.example.com^\n##.promo-banner"
+                minLines = 5
+            }
+            AlertDialog.Builder(this)
+                .setTitle("Custom Filter Rules")
+                .setView(et)
+                .setPositiveButton("Apply") { _, _ ->
+                    storage.settings.customFilters = et.text.toString()
+                    storage.saveSettings()
+                    render()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+        settingsListHost.addView(c3)
     }
 
     private fun renderProfiles(pal: ThemePalette, cardBg: Int, sepCol: Int) {
         addSectionLabel("PROFILES", pal)
         val c1 = makeCard(cardBg, sepCol)
         storage.profiles.forEachIndexed { idx, prof ->
-            addChoiceRow(c1, prof.name, prof.id == storage.activeProfileId, pal, sepCol, idx == storage.profiles.lastIndex) {
+            addChoiceRow(c1, prof.name, prof.id == storage.activeProfileId, pal, sepCol, idx == storage.profiles.lastIndex, swatchColor = try { Color.parseColor(prof.avatarColor) } catch (_: Exception) { pal.accentColor }) {
                 storage.switchProfile(prof.id)
                 render()
             }
         }
         settingsListHost.addView(c1)
 
-        addSectionLabel("NEW PROFILE", pal)
+        addSectionLabel("MANAGE PROFILES", pal)
         val c2 = makeCard(cardBg, sepCol)
-        addNavRow(c2, "Create Profile", null, "+", pal, sepCol, true) {
-            val input = EditText(this).apply { hint = "Profile name" }
+        addNavRow(c2, "Create Profile", null, "+", pal, sepCol, storage.profiles.size <= 1, R.drawable.ic_set_profiles) {
+            val input = EditText(this).apply { hint = "Profile name (e.g. Work)" }
             AlertDialog.Builder(this)
                 .setTitle("New Profile")
                 .setView(input)
@@ -511,6 +820,19 @@ class SettingsActivity : AppCompatActivity() {
                 .setNegativeButton("Cancel", null)
                 .show()
         }
+        if (storage.profiles.size > 1) {
+            addNavRow(c2, "Delete Inactive Profile", "Remove a secondary profile", "", pal, sepCol, true, R.drawable.ic_set_reset) {
+                val others = storage.profiles.filter { it.id != storage.activeProfileId }
+                val names = others.map { it.name }.toTypedArray()
+                AlertDialog.Builder(this)
+                    .setTitle("Delete Profile")
+                    .setItems(names) { _, which ->
+                        storage.deleteProfile(others[which].id)
+                        render()
+                    }
+                    .show()
+            }
+        }
         settingsListHost.addView(c2)
     }
 
@@ -518,10 +840,10 @@ class SettingsActivity : AppCompatActivity() {
         addSectionLabel("SAVED LOGINS (KEYSTORE AES-GCM)", pal)
         val c1 = makeCard(cardBg, sepCol)
         if (storage.passwords.isEmpty()) {
-            addInfoRow(c1, "No saved passwords", "Logins submitted in Gecko will be stored encrypted here.", pal, sepCol, true)
+            addInfoRow(c1, "No saved passwords", "Logins submitted in Gecko or added below are encrypted locally.", pal, sepCol, false)
         } else {
-            storage.passwords.forEachIndexed { idx, p ->
-                addNavRow(c1, p.origin, p.username, "Tap", pal, sepCol, idx == storage.passwords.lastIndex) {
+            storage.passwords.forEach { p ->
+                addNavRow(c1, p.origin, p.username, "View", pal, sepCol, false, R.drawable.ic_set_passwords) {
                     AlertDialog.Builder(this)
                         .setTitle(p.origin)
                         .setMessage("Username: ${p.username}\nPassword: ${p.password}")
@@ -539,6 +861,22 @@ class SettingsActivity : AppCompatActivity() {
                 }
             }
         }
+        addNavRow(c1, "Add Password Manually", null, "+", pal, sepCol, true) {
+            val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(48, 24, 48, 8) }
+            val orig = EditText(this).apply { hint = "Site (e.g. github.com)" }
+            val user = EditText(this).apply { hint = "Username or email" }
+            val pass = EditText(this).apply { hint = "Password" }
+            box.addView(orig); box.addView(user); box.addView(pass)
+            AlertDialog.Builder(this)
+                .setTitle("New Encrypted Password")
+                .setView(box)
+                .setPositiveButton("Save") { _, _ ->
+                    storage.savePassword(orig.text.toString().trim(), user.text.toString().trim(), pass.text.toString())
+                    render()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
         settingsListHost.addView(c1)
     }
 
@@ -548,8 +886,8 @@ class SettingsActivity : AppCompatActivity() {
         if (storage.addresses.isEmpty()) {
             addInfoRow(c1, "No saved addresses", "Tap Add Address below to save one encrypted.", pal, sepCol, false)
         } else {
-            storage.addresses.forEachIndexed { idx, a ->
-                addNavRow(c1, a.fullName, "${a.street}, ${a.cityStateZip}", "Delete", pal, sepCol, false) {
+            storage.addresses.forEach { a ->
+                addNavRow(c1, a.fullName, "${a.street}, ${a.cityStateZip}", "Delete", pal, sepCol, false, R.drawable.ic_set_addresses) {
                     storage.deleteAddress(a.id)
                     render()
                 }
@@ -560,17 +898,147 @@ class SettingsActivity : AppCompatActivity() {
             val n = EditText(this).apply { hint = "Full Name" }
             val st = EditText(this).apply { hint = "Street Address" }
             val csz = EditText(this).apply { hint = "City, State ZIP" }
-            box.addView(n); box.addView(st); box.addView(csz)
+            val em = EditText(this).apply { hint = "Email / Phone" }
+            box.addView(n); box.addView(st); box.addView(csz); box.addView(em)
             AlertDialog.Builder(this)
                 .setTitle("New Encrypted Address")
                 .setView(box)
                 .setPositiveButton("Save") { _, _ ->
-                    storage.saveAddress(n.text.toString(), st.text.toString(), csz.text.toString(), "", "")
+                    storage.saveAddress(n.text.toString(), st.text.toString(), csz.text.toString(), "", em.text.toString())
                     render()
                 }
                 .setNegativeButton("Cancel", null)
                 .show()
         }
+        settingsListHost.addView(c1)
+    }
+
+    private fun renderBookmarks(pal: ThemePalette, cardBg: Int, sepCol: Int) {
+        addSectionLabel("SAVED BOOKMARKS (${storage.bookmarks.size})", pal)
+        val card = makeCard(cardBg, sepCol)
+        if (storage.bookmarks.isEmpty()) {
+            addInfoRow(card, "No bookmarks yet", "Open the menu on any page and tap ☆ to bookmark it.", pal, sepCol, true)
+        } else {
+            storage.bookmarks.forEachIndexed { i, b ->
+                addNavRow(card, b.title, b.url, "Open", pal, sepCol, i == storage.bookmarks.lastIndex, R.drawable.ic_set_bookmarks) {
+                    AlertDialog.Builder(this)
+                        .setTitle(b.title)
+                        .setMessage(b.url)
+                        .setPositiveButton("Open Tab") { _, _ -> openUrlInBrowser(b.url) }
+                        .setNegativeButton("Remove") { _, _ ->
+                            storage.removeBookmark(b.url)
+                            render()
+                        }
+                        .setNeutralButton("Close", null)
+                        .show()
+                }
+            }
+        }
+        settingsListHost.addView(card)
+    }
+
+    private fun renderHistory(pal: ThemePalette, cardBg: Int, sepCol: Int) {
+        addSectionLabel("HISTORY (${storage.history.size})", pal)
+        val card = makeCard(cardBg, sepCol)
+        if (storage.history.isEmpty()) {
+            addInfoRow(card, "No history recorded yet", "Visited pages in normal tabs will appear here.", pal, sepCol, true)
+        } else {
+            addNavRow(card, "Clear Browsing History", "Erase all ${storage.history.size} recorded entries", "Clear", pal, sepCol, false, R.drawable.ic_set_reset) {
+                storage.clearHistory()
+                render()
+            }
+            val recent = storage.history.take(40)
+            recent.forEachIndexed { i, h ->
+                addNavRow(card, h.title, h.url, "Open", pal, sepCol, i == recent.lastIndex, R.drawable.ic_set_history) {
+                    openUrlInBrowser(h.url)
+                }
+            }
+        }
+        settingsListHost.addView(card)
+    }
+
+    private fun renderDownloads(pal: ThemePalette, cardBg: Int, sepCol: Int) {
+        addSectionLabel("DOWNLOAD PREFERENCES", pal)
+        val pCard = makeCard(cardBg, sepCol)
+        addToggleRow(pCard, "Ask Where to Save Files", "Confirm filename before enqueueing downloads", storage.settings.askWhereToSave, pal, sepCol, false) {
+            storage.settings.askWhereToSave = it
+            storage.saveSettings()
+        }
+        addNavRow(pCard, "Clear Download History List", null, "Clear", pal, sepCol, true, R.drawable.ic_set_reset) {
+            storage.clearDownloads()
+            render()
+        }
+        settingsListHost.addView(pCard)
+
+        addSectionLabel("RECENT DOWNLOADS (${storage.downloads.size})", pal)
+        val dCard = makeCard(cardBg, sepCol)
+        if (storage.downloads.isEmpty()) {
+            addInfoRow(dCard, "No downloads yet", "Downloaded files appear here automatically.", pal, sepCol, true)
+        } else {
+            val recent = storage.downloads.take(30)
+            recent.forEachIndexed { i, dl ->
+                addInfoRow(dCard, "${dl.filename} · ${dl.status}", dl.url, pal, sepCol, i == recent.lastIndex)
+            }
+        }
+        settingsListHost.addView(dCard)
+    }
+
+    private fun renderLanguages(pal: ThemePalette, cardBg: Int, sepCol: Int) {
+        addSectionLabel("PREFERRED LANGUAGE", pal)
+        val card = makeCard(cardBg, sepCol)
+        val langs = listOf(
+            "en-US" to "English (United States)",
+            "en-GB" to "English (United Kingdom)",
+            "es-ES" to "Español",
+            "fr-FR" to "Français",
+            "de-DE" to "Deutsch",
+            "ja-JP" to "日本語"
+        )
+        langs.forEachIndexed { i, (code, label) ->
+            addChoiceRow(card, label, storage.settings.preferredLanguage == code, pal, sepCol, i == langs.lastIndex) {
+                storage.settings.preferredLanguage = code
+                storage.saveSettings()
+                render()
+            }
+        }
+        settingsListHost.addView(card)
+    }
+
+    private fun renderAccessibility(pal: ThemePalette, cardBg: Int, sepCol: Int) {
+        addSectionLabel("VISUAL & MOTION", pal)
+        val c1 = makeCard(cardBg, sepCol)
+        addToggleRow(c1, "Reduce Motion & Web Animations", "Minimize CSS transitions & motion on websites", storage.settings.reduceMotion, pal, sepCol, false) {
+            storage.settings.reduceMotion = it
+            storage.saveSettings()
+        }
+        addToggleRow(c1, "High-Contrast Web Boost", "Boost page visual contrast & readability", storage.settings.highContrastWeb, pal, sepCol, true) {
+            storage.settings.highContrastWeb = it
+            storage.saveSettings()
+        }
+        settingsListHost.addView(c1)
+
+        addSectionLabel("MINIMUM FONT SIZE", pal)
+        val c2 = makeCard(cardBg, sepCol)
+        val sizes = listOf(0 to "None", 9 to "9 px", 11 to "11 px", 13 to "13 px", 15 to "15 px")
+        sizes.forEachIndexed { i, (sz, label) ->
+            addChoiceRow(c2, label, storage.settings.minimumFontSize == sz, pal, sepCol, i == sizes.lastIndex) {
+                storage.settings.minimumFontSize = sz
+                storage.saveSettings()
+                render()
+            }
+        }
+        settingsListHost.addView(c2)
+    }
+
+    private fun renderExtensions(pal: ThemePalette, cardBg: Int, sepCol: Int) {
+        addSectionLabel("BUILT-IN GECKO WEBEXTENSIONS", pal)
+        val c1 = makeCard(cardBg, sepCol)
+        addInfoRow(
+            c1,
+            "Lynxion Shields Engine (Active)",
+            "Manifest V2 webRequest blocker, cosmetic CSS hiding, LibreWolf RFP, Reader View & Media Bridge.",
+            pal, sepCol, true
+        )
         settingsListHost.addView(c1)
     }
 
@@ -589,21 +1057,84 @@ class SettingsActivity : AppCompatActivity() {
         }
         settingsListHost.addView(c1)
 
-        addSectionLabel("FEATURE FLAGS", pal)
+        addSectionLabel("FEATURE FLAGS (DESKTOP PARITY)", pal)
         val c2 = makeCard(cardBg, sepCol)
-        addToggleRow(c2, "Reader View Mode", "Enable distraction-free Reader View from Menu", storage.settings.readerViewExperiment, pal, sepCol, false) {
+        addToggleRow(c2, "Extra Features (Arc Command Palette)", "Quick command switcher accessible from menu & omnibox", storage.settings.extraCommandPalette, pal, sepCol, false) {
+            storage.settings.extraCommandPalette = it
+            storage.saveSettings()
+        }
+        addToggleRow(c2, "Extra Features (Reader View)", "Enable distraction-free Reader View from Menu", storage.settings.readerViewExperiment, pal, sepCol, false) {
             storage.settings.readerViewExperiment = it
+            storage.saveSettings()
+        }
+        addToggleRow(c2, "Media Player (Popup + New Tab Card)", "Floating media controller & New Tab audio controls", storage.settings.mediaPlayerEnabled, pal, sepCol, false) {
+            storage.settings.mediaPlayerEnabled = it
+            storage.saveSettings()
+        }
+        addToggleRow(c2, "Media Downloader", "Extract and download page audio/video streams", storage.settings.mediaDownloader, pal, sepCol, false) {
+            storage.settings.mediaDownloader = it
             storage.saveSettings()
         }
         addToggleRow(c2, "DRM Support (EME / Widevine)", "Enable protected DRM playback in GeckoView", storage.settings.drmSupport, pal, sepCol, false) {
             storage.settings.drmSupport = it
             storage.saveSettings()
         }
-        addToggleRow(c2, "Desktop Mode Default", "Load desktop sites by default on new tabs", storage.settings.desktopModeDefault, pal, sepCol, true) {
+        addToggleRow(c2, "Desktop Mode Default", "Load desktop sites by default on new tabs", storage.settings.desktopModeDefault, pal, sepCol, false) {
             storage.settings.desktopModeDefault = it
             storage.saveSettings()
         }
+        addToggleRow(c2, "Experimental WebExtensions Section", "Expose Extensions section in Settings", storage.settings.extensionsEnabled, pal, sepCol, true) {
+            storage.settings.extensionsEnabled = it
+            storage.saveSettings()
+        }
         settingsListHost.addView(c2)
+    }
+
+    private fun renderSystem(pal: ThemePalette, cardBg: Int, sepCol: Int) {
+        addSectionLabel("DEVELOPER TOOLS & ENGINE", pal)
+        val c1 = makeCard(cardBg, sepCol)
+        addToggleRow(c1, "Remote USB Gecko Debugging", "Allow Firefox DevTools remote debugging over ADB", storage.settings.remoteDebugging, pal, sepCol, false) {
+            storage.settings.remoteDebugging = it
+            storage.saveSettings()
+        }
+        addNavRow(c1, "Browser Experiments & Flags", "Configure Tab Grid, Reader, Media & DRM", "", pal, sepCol, true, R.drawable.ic_set_experiments) {
+            pushRoute("experiments")
+        }
+        settingsListHost.addView(c1)
+
+        addSectionLabel("INTERNAL PAGES (lynxion://)", pal)
+        val c2 = makeCard(cardBg, sepCol)
+        addNavRow(c2, "Open lynxion://newtab", "Start page with Customize Lynxion panel", "Open", pal, sepCol, false) {
+            openUrlInBrowser("lynxion://newtab")
+        }
+        addNavRow(c2, "Open lynxion://bookmarks", "Web view of saved bookmarks", "Open", pal, sepCol, true) {
+            openUrlInBrowser("lynxion://bookmarks")
+        }
+        settingsListHost.addView(c2)
+    }
+
+    private fun renderReset(pal: ThemePalette, cardBg: Int, sepCol: Int) {
+        addSectionLabel("RESET SETTINGS", pal)
+        val card = makeCard(cardBg, sepCol)
+        addNavRow(
+            card,
+            "Restore Settings to Original Defaults",
+            "Resets theme, search engine, privacy toggles, adblock & flags while keeping bookmarks and profiles.",
+            "Reset",
+            pal, sepCol, true, R.drawable.ic_set_reset
+        ) {
+            AlertDialog.Builder(this)
+                .setTitle("Reset All Settings?")
+                .setMessage("Restores default theme, privacy hardening, search engine, and experimental flags.")
+                .setPositiveButton("Reset") { _, _ ->
+                    storage.resetSettingsToDefaults()
+                    Toast.makeText(this, "Settings restored to defaults", Toast.LENGTH_SHORT).show()
+                    render()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+        settingsListHost.addView(card)
     }
 
     private fun renderAbout(pal: ThemePalette, cardBg: Int, sepCol: Int) {
@@ -639,7 +1170,7 @@ class SettingsActivity : AppCompatActivity() {
         addSectionLabel("UPDATES", pal)
         val updCard = makeCard(cardBg, sepCol)
         val statusHolder = arrayOf<TextView?>(null)
-        addNavRow(updCard, "Check for GitHub Releases", "github.com/NebulynxTechnologies/browser", "Check", pal, sepCol, true) {
+        addNavRow(updCard, "Check for GitHub Releases", "github.com/NebulynxTechnologies/browser", "Check", pal, sepCol, false, R.drawable.ic_set_about) {
             statusHolder[0]?.text = "Checking..."
             ioExecutor.execute {
                 val msg = queryGitHubUpdateStatus()
@@ -650,6 +1181,10 @@ class SettingsActivity : AppCompatActivity() {
             }
         }
         statusHolder[0] = updCard.findViewWithTag("valTag")
+        addToggleRow(updCard, "Auto-check GitHub Releases", "Periodically check releases on NebulynxTechnologies/browser", storage.settings.autoUpdateEnabled, pal, sepCol, true) {
+            storage.settings.autoUpdateEnabled = it
+            storage.saveSettings()
+        }
         settingsListHost.addView(updCard)
     }
 
@@ -716,12 +1251,12 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
-    private fun addDivider(card: LinearLayout, sepCol: Int) {
+    private fun addDivider(card: LinearLayout, sepCol: Int, startMarginDp: Float = 16f) {
         val d = density()
         card.addView(View(this).apply {
             setBackgroundColor(sepCol)
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (0.7f * d).toInt().coerceAtLeast(1)).apply {
-                marginStart = (16 * d).toInt()
+                marginStart = (startMarginDp * d).toInt()
             }
         })
     }
@@ -741,6 +1276,7 @@ class SettingsActivity : AppCompatActivity() {
         pal: ThemePalette,
         sepCol: Int,
         isLast: Boolean,
+        iconRes: Int? = null,
         onClick: () -> Unit
     ) {
         val d = density()
@@ -751,6 +1287,19 @@ class SettingsActivity : AppCompatActivity() {
             isClickable = true
             isFocusable = true
             setOnClickListener { onClick() }
+        }
+        if (iconRes != null) {
+            // Crisp borderless icon next to the settings title (zero background)
+            val icon = ImageView(this).apply {
+                setImageResource(iconRes)
+                setColorFilter(pal.textPrimary)
+                alpha = 0.85f
+                background = null
+                layoutParams = LinearLayout.LayoutParams((20 * d).toInt(), (20 * d).toInt()).apply {
+                    marginEnd = (13 * d).toInt()
+                }
+            }
+            row.addView(icon)
         }
         val textCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -782,7 +1331,7 @@ class SettingsActivity : AppCompatActivity() {
         }
         row.addView(chevronView(pal))
         card.addView(row)
-        if (!isLast) addDivider(card, sepCol)
+        if (!isLast) addDivider(card, sepCol, if (iconRes != null) 49f else 16f)
     }
 
     private fun addToggleRow(
@@ -842,6 +1391,7 @@ class SettingsActivity : AppCompatActivity() {
         pal: ThemePalette,
         sepCol: Int,
         isLast: Boolean,
+        swatchColor: Int? = null,
         onClick: () -> Unit
     ) {
         val d = density()
@@ -852,6 +1402,17 @@ class SettingsActivity : AppCompatActivity() {
             isClickable = true
             isFocusable = true
             setOnClickListener { onClick() }
+        }
+        if (swatchColor != null) {
+            row.addView(View(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(swatchColor)
+                }
+                layoutParams = LinearLayout.LayoutParams((16 * d).toInt(), (16 * d).toInt()).apply {
+                    marginEnd = (12 * d).toInt()
+                }
+            })
         }
         row.addView(TextView(this).apply {
             text = title

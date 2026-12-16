@@ -74,6 +74,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var floatingBottomDock: LinearLayout
     private lateinit var omniboxPill: LinearLayout
     private lateinit var btnShields: ImageView
+    private lateinit var btnHome: ImageView
     private lateinit var omniboxEdit: EditText
     private lateinit var btnTabGridWrap: FrameLayout
     private lateinit var btnTabGridIcon: ImageView
@@ -140,6 +141,26 @@ class MainActivity : AppCompatActivity() {
                     runOnUiThread { storage.clearHistory() }
                     GeckoResult.fromValue(JSONObject().put("ok", true))
                 }
+                "removeBookmark" -> {
+                    val u = json.optString("url")
+                    runOnUiThread { storage.removeBookmark(u) }
+                    GeckoResult.fromValue(JSONObject().put("ok", true))
+                }
+                "clearDownloads" -> {
+                    runOnUiThread { storage.clearDownloads() }
+                    GeckoResult.fromValue(JSONObject().put("ok", true))
+                }
+                "mediaPlayerCmd" -> {
+                    val action = json.optString("action")
+                    runOnUiThread {
+                        if (action == "openPopup") {
+                            openMediaPlayerForActiveTab()
+                        } else {
+                            dispatchMediaActionToActiveTab(action)
+                        }
+                    }
+                    GeckoResult.fromValue(JSONObject().put("ok", true))
+                }
                 "checkForUpdates" -> {
                     val res = GeckoResult<Any>()
                     ioExecutor.execute { res.complete(checkGitHubReleaseJson()) }
@@ -163,13 +184,30 @@ class MainActivity : AppCompatActivity() {
         setupListeners()
         applyTheme()
 
-        val initialUrl = extractIntentUrl(intent) ?: "lynxion://newtab"
-        createNewTab(initialUrl, isPrivate = false, select = true)
+        val initialUrl = extractIntentUrl(intent)
+        if (initialUrl != null) {
+            createNewTab(storage.resolveOmniboxInput(initialUrl), isPrivate = false, select = true)
+        } else if (storage.settings.restoreSessionOnStartup) {
+            val saved = storage.loadSavedSessionUrls()
+            if (saved.isNotEmpty()) {
+                saved.forEachIndexed { idx, u ->
+                    createNewTab(u, isPrivate = false, select = idx == saved.lastIndex)
+                }
+            } else {
+                createNewTab("lynxion://newtab", isPrivate = false, select = true)
+            }
+        } else {
+            createNewTab("lynxion://newtab", isPrivate = false, select = true)
+        }
     }
 
     override fun onResume() {
         super.onResume()
         storage = LynxionStorage(applicationContext)
+        val clearMask = storage.consumeClearDataMask()
+        if (clearMask != 0L) {
+            runtime.storageController.clearData(clearMask)
+        }
         applyRuntimePreferences()
         applyTheme()
         updateToolbarState()
@@ -222,6 +260,7 @@ class MainActivity : AppCompatActivity() {
         floatingBottomDock = findViewById(R.id.floatingBottomDock)
         omniboxPill = findViewById(R.id.omniboxPill)
         btnShields = findViewById(R.id.btnShields)
+        btnHome = findViewById(R.id.btnHome)
         omniboxEdit = findViewById(R.id.omniboxEdit)
         btnTabGridWrap = findViewById(R.id.btnTabGridWrap)
         btnTabGridIcon = findViewById(R.id.btnTabGridIcon)
@@ -331,6 +370,8 @@ class MainActivity : AppCompatActivity() {
     private fun applyRuntimePreferences() {
         val s = storage.settings
         runtime.settings.javaScriptEnabled = s.javascriptEnabled
+        runtime.settings.remoteDebuggingEnabled = s.remoteDebugging
+        runtime.settings.locales = arrayOf(s.preferredLanguage)
         runtime.settings.preferredColorScheme = when (s.themeMode.lowercase()) {
             "light" -> GeckoRuntimeSettings.COLOR_SCHEME_LIGHT
             "dark" -> GeckoRuntimeSettings.COLOR_SCHEME_DARK
@@ -416,8 +457,16 @@ class MainActivity : AppCompatActivity() {
                     applyRuntimePreferences()
                     updateToolbarState()
                 },
+                onReloadActive = {
+                    if (tab.url.startsWith("lynxion://")) loadIntoTab(tab, tab.url)
+                    else tab.session.reload()
+                },
                 onOpenFullShields = { openNativeSettings("shields") }
             )
+        }
+
+        btnHome.setOnClickListener {
+            activeTab()?.let { loadIntoTab(it, "lynxion://newtab") }
         }
 
         btnTabGridWrap.setOnClickListener { setTabGridVisible(!tabGridOpen) }
@@ -455,6 +504,19 @@ class MainActivity : AppCompatActivity() {
                     }
                     cmd == "newTab" -> createNewTab("lynxion://newtab", isPrivate = false, select = true)
                     cmd == "newPrivateTab" -> createNewTab("lynxion://newtab", isPrivate = true, select = true)
+                    cmd == "commandPalette" -> openCommandPalette()
+                    cmd == "mediaPlayer" -> openMediaPlayerForActiveTab()
+                    cmd == "mediaDownloader" -> PopupsAndSheets.showMediaDownloaderSheet(
+                        this, currentPalette(), tab.url
+                    ) { dlUrl -> startAndroidDownload(dlUrl) }
+                    cmd == "share" -> {
+                        val si = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, tab.title)
+                            putExtra(Intent.EXTRA_TEXT, tab.url)
+                        }
+                        startActivity(Intent.createChooser(si, "Share Page"))
+                    }
                     cmd == "readerView" -> tab.session.load(
                         GeckoSession.Loader().uri("javascript:void(window.__lynxionToggleReaderView&&window.__lynxionToggleReaderView())")
                     )
@@ -607,6 +669,15 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession>? {
+                if (storage.settings.popupAndRedirectBlocking && storage.settings.adblockEnabled) {
+                    val low = uri.lowercase()
+                    if (low.contains("doubleclick") || low.contains("popads") || low.contains("propellerads")) {
+                        tab.blockedCount++
+                        storage.incrementBlockedAds(1L)
+                        runOnUiThread { updateToolbarState() }
+                        return GeckoResult.fromValue(null)
+                    }
+                }
                 val created = createNewTab(uri, isPrivate = tab.isPrivate, select = true)
                 return GeckoResult.fromValue(created.session)
             }
@@ -635,6 +706,7 @@ class MainActivity : AppCompatActivity() {
                 if (success && !tab.url.startsWith("lynxion://") && !tab.url.startsWith("data:")) {
                     storage.recordVisit(tab.title, tab.url, tab.isPrivate)
                 }
+                storage.saveSessionUrls(tabs.filter { !it.isPrivate }.map { it.url })
                 if (tab.id == activeTabId) updateToolbarState()
             }
         }
@@ -657,6 +729,25 @@ class MainActivity : AppCompatActivity() {
             override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
                 try { response.body?.close() } catch (_: Exception) {}
                 startAndroidDownload(response.uri)
+            }
+        }
+
+        tab.session.permissionDelegate = object : GeckoSession.PermissionDelegate {
+            override fun onContentPermissionRequest(
+                session: GeckoSession,
+                perm: GeckoSession.PermissionDelegate.ContentPermission
+            ): GeckoResult<Int>? {
+                val grant = when (perm.permission) {
+                    GeckoSession.PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS -> storage.settings.drmSupport
+                    GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE -> true
+                    GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE -> storage.settings.mediaPlayerEnabled
+                    GeckoSession.PermissionDelegate.PERMISSION_PERSISTENT_STORAGE -> storage.settings.saveCookiesAndData
+                    else -> false
+                }
+                return GeckoResult.fromValue(
+                    if (grant) GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+                    else GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
+                )
             }
         }
 
@@ -687,6 +778,7 @@ class MainActivity : AppCompatActivity() {
         val d = resources.displayMetrics.density
         TransitionManager.beginDelayedTransition(bottomBarHost)
         btnShields.visibility = if (compact) View.GONE else View.VISIBLE
+        btnHome.visibility = if (!compact && storage.settings.showHomeButton) View.VISIBLE else View.GONE
         btnTabGridWrap.visibility = if (compact) View.GONE else View.VISIBLE
         val pillLp = omniboxPill.layoutParams
         pillLp.height = ((if (compact) 38f else 44f) * d).toInt()
@@ -746,6 +838,7 @@ class MainActivity : AppCompatActivity() {
             switchToTab(tabs[nextIdx].id)
         }
         tabGridAdapter.updateState(activeTabId, currentPalette())
+        storage.saveSessionUrls(tabs.filter { !it.isPrivate }.map { it.url })
         updateToolbarState()
     }
 
@@ -781,9 +874,13 @@ class MainActivity : AppCompatActivity() {
             omniboxEdit.setText(storage.formatOmniboxLabel(tab.url))
         }
 
+        btnHome.visibility = if (!isDockCompact && storage.settings.showHomeButton) View.VISIBLE else View.GONE
+
+        val host = if (tab.url.startsWith("http")) Uri.parse(tab.url).host ?: "" else ""
+        val sitePaused = host.isNotEmpty() && storage.isHostShieldsPaused(host)
         val shieldCol = when {
             tab.isPrivate -> Color.parseColor("#A855F7")
-            !storage.settings.adblockEnabled -> Color.parseColor("#71717A")
+            !storage.settings.adblockEnabled || storage.settings.adblockLevel == "off" || sitePaused -> Color.parseColor("#71717A")
             tab.url.startsWith("http://") -> Color.parseColor("#F59E0B")
             else -> Color.parseColor("#22C55E")
         }
@@ -875,6 +972,7 @@ class MainActivity : AppCompatActivity() {
         omniboxEdit.hint = "Search ${storage.settings.searchEngine} or link"
 
         val iconTint = if (pal.light) Color.parseColor("#16161A") else Color.WHITE
+        btnHome.setColorFilter(iconTint)
         btnTabGridIcon.setColorFilter(iconTint)
         btnMenuIcon.setColorFilter(iconTint)
 
@@ -963,10 +1061,64 @@ class MainActivity : AppCompatActivity() {
             put("trackerBlocking", s.trackerAndCnameBlocking)
             put("stripParams", s.stripTrackingParams)
             put("blockPing", s.blockPingAndBeacon)
+            put("referrerTrimming", s.referrerTrimming)
             put("resistFingerprinting", s.resistFingerprinting)
+            put("blockWebRtcLeak", s.blockWebRtcLeak)
+            put("spoofTimezoneUtc", s.spoofTimezoneUtc)
+            put("blockBatteryAndSensors", s.blockBatteryAndSensors)
+            put("doNotTrack", s.doNotTrack)
+            put("loadsImages", s.loadsImages)
+            put("defaultPageZoom", s.defaultPageZoom)
+            put("minimumFontSize", s.minimumFontSize)
+            put("reduceMotion", s.reduceMotion)
+            put("highContrastWeb", s.highContrastWeb)
             put("pausedHosts", pausedArr)
             put("customFilters", s.customFilters)
         }
+    }
+
+    private fun openCommandPalette() {
+        PopupsAndSheets.showCommandPalette(
+            context = this,
+            palette = currentPalette(),
+            tabs = tabs,
+            storage = storage,
+            onSelectTab = { id -> switchToTab(id) },
+            onNavigate = { u -> activeTab()?.let { loadIntoTab(it, u) } },
+            onCommand = { cmd ->
+                when (cmd) {
+                    "newTab" -> createNewTab("lynxion://newtab", isPrivate = false, select = true)
+                    "newPrivateTab" -> createNewTab("lynxion://newtab", isPrivate = true, select = true)
+                    "toggleDesktop" -> activeTab()?.let { t ->
+                        t.desktopMode = !t.desktopMode
+                        t.session.settings.userAgentMode = if (t.desktopMode) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+                        t.session.reload()
+                    }
+                    "readerView" -> activeTab()?.session?.load(
+                        GeckoSession.Loader().uri("javascript:void(window.__lynxionToggleReaderView&&window.__lynxionToggleReaderView())")
+                    )
+                    "mediaPlayer" -> openMediaPlayerForActiveTab()
+                    "settings" -> openNativeSettings("root")
+                }
+            }
+        )
+    }
+
+    private fun openMediaPlayerForActiveTab() {
+        val tab = activeTab()
+        PopupsAndSheets.showMediaPlayerPopup(
+            context = this,
+            palette = currentPalette(),
+            pageTitle = tab?.title ?: "Lynxion Media Player",
+            onPageMediaCmd = { action -> dispatchMediaActionToActiveTab(action) }
+        )
+    }
+
+    private fun dispatchMediaActionToActiveTab(action: String) {
+        val safeAction = action.replace("'", "")
+        activeTab()?.session?.load(
+            GeckoSession.Loader().uri("javascript:void(window.__lynxionMediaAction&&window.__lynxionMediaAction('$safeAction'))")
+        )
     }
 
     private fun hideKeyboard() {
