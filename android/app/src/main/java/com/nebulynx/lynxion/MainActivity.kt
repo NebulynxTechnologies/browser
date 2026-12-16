@@ -4,44 +4,80 @@ import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
-import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
-import android.text.Editable
-import android.text.TextWatcher
-import android.transition.TransitionManager
-import android.view.Gravity
 import android.view.KeyEvent
-import android.view.View
-import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
-import android.widget.*
-import androidx.activity.OnBackPressedCallback
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
-import androidx.constraintlayout.widget.ConstraintLayout
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.ActivityOptionsCompat
-import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import androidx.recyclerview.widget.GridLayoutManager
-import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
 import androidx.window.layout.WindowInfoTracker
 import androidx.window.layout.WindowLayoutInfo
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.nebulynx.lynxion.model.*
 import com.nebulynx.lynxion.pages.LynxionPages
 import com.nebulynx.lynxion.storage.LynxionStorage
-import com.nebulynx.lynxion.ui.DeviceLayout
-import com.nebulynx.lynxion.ui.LiquidGlass
-import com.nebulynx.lynxion.ui.PopupsAndSheets
-import com.nebulynx.lynxion.ui.SuggestionsAdapter
-import com.nebulynx.lynxion.ui.TabGridAdapter
+import com.nebulynx.lynxion.ui.*
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -49,6 +85,8 @@ import org.mozilla.geckoview.*
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
 
@@ -59,51 +97,23 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var storage: LynxionStorage
     private lateinit var runtime: GeckoRuntime
-
-    private lateinit var rootContainer: ViewGroup
-    private lateinit var statusBarScrim: View
-    private lateinit var pageProgress: ProgressBar
     private lateinit var geckoView: GeckoView
-    private lateinit var tabGridOverlay: LinearLayout
-    private lateinit var tabGridHeader: LinearLayout
-    private lateinit var tabGridLogo: ImageView
-    private lateinit var tabGridTitle: TextView
-    private lateinit var btnNewPrivateTab: TextView
-    private lateinit var btnNewTabGrid: TextView
-    private lateinit var btnCloseGrid: TextView
-    private lateinit var tabGridRecycler: RecyclerView
 
-    private lateinit var suggestionsList: RecyclerView
-    private lateinit var findInPageBar: LinearLayout
-    private lateinit var findInput: EditText
-    private lateinit var findPrevBtn: TextView
-    private lateinit var findNextBtn: TextView
-    private lateinit var findCloseBtn: TextView
-
-    private lateinit var bottomBarHost: LinearLayout
-    private lateinit var bottomBarDivider: View
-    private lateinit var floatingBottomDock: LinearLayout
-    private lateinit var omniboxPill: LinearLayout
-    private lateinit var btnShields: ImageView
-    private lateinit var btnHome: ImageView
-    private lateinit var omniboxEdit: EditText
-    private lateinit var btnTabGridWrap: FrameLayout
-    private lateinit var btnTabGridIcon: ImageView
-    private lateinit var btnMenuWrap: FrameLayout
-    private lateinit var btnMenuIcon: ImageView
-
-    private val tabs = mutableListOf<TabRecord>()
-    private var activeTabId: Long = 0L
+    private val tabs = mutableStateListOf<TabRecord>()
+    private var activeTabId by mutableLongStateOf(0L)
     private var nextTabSeq: Long = 1L
-    private var tabGridOpen = false
-    private var isDockCompact = false
+    private var tabGridOpen by mutableStateOf(false)
+    private var isDockCompact by mutableStateOf(false)
+    private var findBarVisible by mutableStateOf(false)
+    private var activeSheet by mutableStateOf(ActiveBrowserSheet.NONE)
+    private var uiRevision by mutableIntStateOf(0)
+    private var omniboxFocused by mutableStateOf(false)
+    private var omniboxFocusTrigger by mutableIntStateOf(0)
+    private var latestLayoutInfo by mutableStateOf<WindowLayoutInfo?>(null)
+
     private var lastScrollY = 0
     private var lastDockToggleMs = 0L
-
-    private lateinit var tabGridAdapter: TabGridAdapter
-    private lateinit var suggestionsAdapter: SuggestionsAdapter
     private val ioExecutor = Executors.newSingleThreadExecutor()
-    private var latestLayoutInfo: WindowLayoutInfo? = null
 
     private val messageDelegate = object : WebExtension.MessageDelegate {
         override fun onMessage(
@@ -112,15 +122,14 @@ class MainActivity : AppCompatActivity() {
             sender: WebExtension.MessageSender
         ): GeckoResult<Any>? {
             val json = message as? JSONObject ?: return GeckoResult.fromValue(JSONObject())
-            val type = json.optString("type")
-            return when (type) {
+            return when (json.optString("type")) {
                 "getShieldsConfig" -> GeckoResult.fromValue(buildShieldsConfigJson())
                 "adblockHit" -> {
                     runOnUiThread {
                         storage.incrementBlockedAds(1L)
                         activeTab()?.let { t ->
                             t.blockedCount++
-                            if (t.id == activeTabId) updateToolbarState()
+                            if (t.id == activeTabId) uiRevision++
                         }
                     }
                     GeckoResult.fromValue(JSONObject().put("ok", true))
@@ -143,33 +152,29 @@ class MainActivity : AppCompatActivity() {
                         if (patch != null) {
                             storage.applySettingsPatch(patch)
                             applyRuntimePreferences()
-                            applyTheme()
-                            updateToolbarState()
+                            uiRevision++
                         }
                     }
                     GeckoResult.fromValue(JSONObject().put("ok", true))
                 }
                 "clearHistory" -> {
-                    runOnUiThread { storage.clearHistory() }
+                    runOnUiThread { storage.clearHistory(); uiRevision++ }
                     GeckoResult.fromValue(JSONObject().put("ok", true))
                 }
                 "removeBookmark" -> {
                     val u = json.optString("url")
-                    runOnUiThread { storage.removeBookmark(u) }
+                    runOnUiThread { storage.removeBookmark(u); uiRevision++ }
                     GeckoResult.fromValue(JSONObject().put("ok", true))
                 }
                 "clearDownloads" -> {
-                    runOnUiThread { storage.clearDownloads() }
+                    runOnUiThread { storage.clearDownloads(); uiRevision++ }
                     GeckoResult.fromValue(JSONObject().put("ok", true))
                 }
                 "mediaPlayerCmd" -> {
                     val action = json.optString("action")
                     runOnUiThread {
-                        if (action == "openPopup") {
-                            openMediaPlayerForActiveTab()
-                        } else {
-                            dispatchMediaActionToActiveTab(action)
-                        }
+                        if (action == "openPopup") activeSheet = ActiveBrowserSheet.MEDIA_PLAYER
+                        else dispatchMediaActionToActiveTab(action)
                     }
                     GeckoResult.fromValue(JSONObject().put("ok", true))
                 }
@@ -186,25 +191,16 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        setContentView(R.layout.activity_main)
 
         storage = LynxionStorage(applicationContext)
-        bindViews()
-        setupEdgeToEdgeInsets()
+        geckoView = GeckoView(this)
         initGeckoRuntime()
-        setupLists()
-        setupListeners()
-        applyTheme()
-        applyResponsiveLayout()
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 WindowInfoTracker.getOrCreate(this@MainActivity)
                     .windowLayoutInfo(this@MainActivity)
-                    .collect { info ->
-                        latestLayoutInfo = info
-                        applyResponsiveLayout()
-                    }
+                    .collect { info -> latestLayoutInfo = info }
             }
         }
 
@@ -214,14 +210,16 @@ class MainActivity : AppCompatActivity() {
         } else if (storage.settings.restoreSessionOnStartup) {
             val saved = storage.loadSavedSessionUrls()
             if (saved.isNotEmpty()) {
-                saved.forEachIndexed { idx, u ->
-                    createNewTab(u, isPrivate = false, select = idx == saved.lastIndex)
-                }
+                saved.forEachIndexed { idx, u -> createNewTab(u, isPrivate = false, select = idx == saved.lastIndex) }
             } else {
                 createNewTab("lynxion://newtab", isPrivate = false, select = true)
             }
         } else {
             createNewTab("lynxion://newtab", isPrivate = false, select = true)
+        }
+
+        setContent {
+            MainBrowserScreen()
         }
     }
 
@@ -233,54 +231,7 @@ class MainActivity : AppCompatActivity() {
             runtime.storageController.clearData(clearMask)
         }
         applyRuntimePreferences()
-        applyTheme()
-        applyResponsiveLayout()
-        updateToolbarState()
-    }
-
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
-        applyTheme()
-        applyResponsiveLayout()
-    }
-
-    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        val ev = event ?: return super.onKeyDown(keyCode, event)
-        if (ev.isCtrlPressed) {
-            when (keyCode) {
-                KeyEvent.KEYCODE_T -> { createNewTab("lynxion://newtab", isPrivate = false, select = true); return true }
-                KeyEvent.KEYCODE_N -> if (ev.isShiftPressed) { createNewTab("lynxion://newtab", isPrivate = true, select = true); return true }
-                KeyEvent.KEYCODE_W -> { closeTab(activeTabId); return true }
-                KeyEvent.KEYCODE_L -> { focusOmnibox(); return true }
-                KeyEvent.KEYCODE_K -> { openCommandPalette(); return true }
-                KeyEvent.KEYCODE_F -> { findInPageBar.visibility = View.VISIBLE; findInput.requestFocus(); return true }
-                KeyEvent.KEYCODE_R -> { activeTab()?.let { if (it.url.startsWith("lynxion://")) loadIntoTab(it, it.url) else it.session.reload() }; return true }
-                KeyEvent.KEYCODE_J -> { openNativeDownloads(); return true }
-                KeyEvent.KEYCODE_O -> if (ev.isShiftPressed) { openNativeBookmarks(); return true }
-                KeyEvent.KEYCODE_H -> { activeTab()?.let { loadIntoTab(it, "lynxion://history") }; return true }
-                KeyEvent.KEYCODE_COMMA -> { openNativeSettings("root"); return true }
-            }
-        }
-        if (ev.isAltPressed) {
-            when (keyCode) {
-                KeyEvent.KEYCODE_D -> { focusOmnibox(); return true }
-                KeyEvent.KEYCODE_DPAD_LEFT -> { activeTab()?.session?.goBack(); return true }
-                KeyEvent.KEYCODE_DPAD_RIGHT -> { activeTab()?.session?.goForward(); return true }
-            }
-        }
-        if (keyCode == KeyEvent.KEYCODE_F5) {
-            activeTab()?.let { if (it.url.startsWith("lynxion://")) loadIntoTab(it, it.url) else it.session.reload() }
-            return true
-        }
-        return super.onKeyDown(keyCode, event)
-    }
-
-    private fun focusOmnibox() {
-        setTabGridVisible(false)
-        setDockCompact(false)
-        omniboxEdit.requestFocus()
-        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-        imm.showSoftInput(omniboxEdit, InputMethodManager.SHOW_IMPLICIT)
+        uiRevision++
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -297,119 +248,61 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    private fun extractIntentUrl(i: Intent?): String? {
-        if (i?.action == Intent.ACTION_VIEW) {
-            return i.dataString
-        }
-        return null
-    }
-
-    private fun bindViews() {
-        rootContainer = findViewById(R.id.rootContainer)
-        statusBarScrim = findViewById(R.id.statusBarScrim)
-        pageProgress = findViewById(R.id.pageProgress)
-        geckoView = findViewById(R.id.geckoView)
-        tabGridOverlay = findViewById(R.id.tabGridOverlay)
-        tabGridHeader = findViewById(R.id.tabGridHeader)
-        tabGridLogo = findViewById(R.id.tabGridLogo)
-        tabGridTitle = findViewById(R.id.tabGridTitle)
-        btnNewPrivateTab = findViewById(R.id.btnNewPrivateTab)
-        btnNewTabGrid = findViewById(R.id.btnNewTabGrid)
-        btnCloseGrid = findViewById(R.id.btnCloseGrid)
-        tabGridRecycler = findViewById(R.id.tabGridRecycler)
-
-        suggestionsList = findViewById(R.id.suggestionsList)
-        findInPageBar = findViewById(R.id.findInPageBar)
-        findInput = findViewById(R.id.findInput)
-        findPrevBtn = findViewById(R.id.findPrevBtn)
-        findNextBtn = findViewById(R.id.findNextBtn)
-        findCloseBtn = findViewById(R.id.findCloseBtn)
-
-        bottomBarHost = findViewById(R.id.bottomBarHost)
-        bottomBarDivider = findViewById(R.id.bottomBarDivider)
-        floatingBottomDock = findViewById(R.id.floatingBottomDock)
-        omniboxPill = findViewById(R.id.omniboxPill)
-        btnShields = findViewById(R.id.btnShields)
-        btnHome = findViewById(R.id.btnHome)
-        omniboxEdit = findViewById(R.id.omniboxEdit)
-        btnTabGridWrap = findViewById(R.id.btnTabGridWrap)
-        btnTabGridIcon = findViewById(R.id.btnTabGridIcon)
-        btnMenuWrap = findViewById(R.id.btnMenuWrap)
-        btnMenuIcon = findViewById(R.id.btnMenuIcon)
-    }
-
-    private fun setupEdgeToEdgeInsets() {
-        val density = resources.displayMetrics.density
-        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { _, insets ->
-            val sys = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-            val topH = sys.top
-            val bottomPad = maxOf(sys.bottom, ime.bottom)
-
-            statusBarScrim.layoutParams = statusBarScrim.layoutParams.apply {
-                height = topH
-            }
-
-            bottomBarHost.setPadding(sys.left, 0, sys.right, bottomPad)
-            bottomBarHost.gravity = Gravity.CENTER_HORIZONTAL
-
-            tabGridHeader.setPadding(
-                (16 * density).toInt() + sys.left,
-                (10 * density).toInt(),
-                (14 * density).toInt() + sys.right,
-                (6 * density).toInt()
-            )
-            tabGridHeader.layoutParams = tabGridHeader.layoutParams.apply {
-                height = ViewGroup.LayoutParams.WRAP_CONTENT
-            }
-
-            insets
-        }
-    }
-
-    private fun applyResponsiveLayout() {
-        val d = resources.displayMetrics.density
-        val dev = DeviceLayout.measure(this, latestLayoutInfo)
-        val maxW = dev.dockMaxWidthPx(d)
-        val dockTargetW = if (maxW == Int.MAX_VALUE) ViewGroup.LayoutParams.MATCH_PARENT else minOf(maxW, dev.widthPx - (24 * d).toInt())
-
-        floatingBottomDock.layoutParams = (floatingBottomDock.layoutParams as LinearLayout.LayoutParams).apply {
-            width = dockTargetW
-            gravity = Gravity.CENTER_HORIZONTAL
-            val vMargin = ((if (dev.isPhoneLandscape) 4f else 8f) * d).toInt()
-            topMargin = vMargin
-            bottomMargin = vMargin
-        }
-
-        val barMaxW = (620f * d).toInt()
-        (suggestionsList.layoutParams as? ConstraintLayout.LayoutParams)?.let { lp ->
-            lp.matchConstraintMaxWidth = barMaxW
-            suggestionsList.layoutParams = lp
-        }
-        (findInPageBar.layoutParams as? ConstraintLayout.LayoutParams)?.let { lp ->
-            lp.matchConstraintMaxWidth = barMaxW
-            findInPageBar.layoutParams = lp
-        }
-
-        val cols = dev.tabColumns(storage.settings.tabGridColumns)
-        (tabGridRecycler.layoutManager as? GridLayoutManager)?.spanCount = cols
-        if (::tabGridAdapter.isInitialized) {
-            tabGridAdapter.updateState(activeTabId, currentPalette(), storage.settings.liquidGlass, dev.tabCardHeightPx(d))
-        }
-    }
-
-    private fun isLightTheme(): Boolean {
-        return when (storage.settings.themeMode.lowercase()) {
-            "light" -> true
-            "dark" -> false
-            else -> {
-                val mask = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
-                mask != Configuration.UI_MODE_NIGHT_YES
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        val ev = event ?: return super.onKeyDown(keyCode, event)
+        if (ev.isCtrlPressed) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_T -> { createNewTab("lynxion://newtab", isPrivate = false, select = true); return true }
+                KeyEvent.KEYCODE_N -> if (ev.isShiftPressed) { createNewTab("lynxion://newtab", isPrivate = true, select = true); return true }
+                KeyEvent.KEYCODE_W -> { closeTab(activeTabId); return true }
+                KeyEvent.KEYCODE_L -> { focusOmnibox(); return true }
+                KeyEvent.KEYCODE_K -> { activeSheet = ActiveBrowserSheet.COMMAND_PALETTE; return true }
+                KeyEvent.KEYCODE_F -> { findBarVisible = true; return true }
+                KeyEvent.KEYCODE_R -> { reloadActiveTab(); return true }
+                KeyEvent.KEYCODE_J -> { openNativeDownloads(); return true }
+                KeyEvent.KEYCODE_O -> if (ev.isShiftPressed) { openNativeBookmarks(); return true }
+                KeyEvent.KEYCODE_H -> { activeTab()?.let { loadIntoTab(it, "lynxion://history") }; return true }
+                KeyEvent.KEYCODE_COMMA -> { openNativeSettings("root"); return true }
             }
         }
+        if (ev.isAltPressed) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_D -> { focusOmnibox(); return true }
+                KeyEvent.KEYCODE_DPAD_LEFT -> { activeTab()?.session?.goBack(); return true }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> { activeTab()?.session?.goForward(); return true }
+            }
+        }
+        if (keyCode == KeyEvent.KEYCODE_F5) {
+            reloadActiveTab()
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    private fun extractIntentUrl(i: Intent?): String? =
+        if (i?.action == Intent.ACTION_VIEW) i.dataString else null
+
+    private fun isLightTheme(): Boolean = when (storage.settings.themeMode.lowercase()) {
+        "light" -> true
+        "dark" -> false
+        else -> (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES
     }
 
     private fun currentPalette(): ThemePalette = LynxionTheme.palette(isLightTheme(), storage.settings)
+
+    private fun activeTab(): TabRecord? = tabs.firstOrNull { it.id == activeTabId }
+
+    private fun reloadActiveTab() {
+        val tab = activeTab() ?: return
+        if (tab.url.startsWith("lynxion://")) loadIntoTab(tab, tab.url)
+        else tab.session.reload()
+    }
+
+    private fun focusOmnibox() {
+        tabGridOpen = false
+        isDockCompact = false
+        omniboxFocusTrigger++
+    }
 
     private fun initGeckoRuntime() {
         if (sharedRuntime == null) {
@@ -485,254 +378,6 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    private fun setupLists() {
-        val pal = currentPalette()
-        tabGridAdapter = TabGridAdapter(
-            tabs = tabs,
-            activeTabId = activeTabId,
-            palette = pal,
-            onSelect = { tab ->
-                switchToTab(tab.id)
-                setTabGridVisible(false)
-            },
-            onClose = { tab -> closeTab(tab.id) }
-        )
-        tabGridRecycler.layoutManager = GridLayoutManager(this, storage.settings.tabGridColumns)
-        tabGridRecycler.adapter = tabGridAdapter
-
-        suggestionsAdapter = SuggestionsAdapter(mutableListOf(), pal) { rec ->
-            omniboxEdit.clearFocus()
-            hideKeyboard()
-            suggestionsList.visibility = View.GONE
-            activeTab()?.let { loadIntoTab(it, rec.url) }
-        }
-        suggestionsList.layoutManager = LinearLayoutManager(this)
-        suggestionsList.adapter = suggestionsAdapter
-    }
-
-    private fun setupListeners() {
-        omniboxEdit.setOnFocusChangeListener { _, hasFocus ->
-            val tab = activeTab() ?: return@setOnFocusChangeListener
-            if (hasFocus) {
-                setDockCompact(false)
-                omniboxEdit.gravity = Gravity.CENTER_VERTICAL or Gravity.START
-                val raw = if (tab.url == "lynxion://newtab") "" else tab.url
-                omniboxEdit.setText(raw)
-                omniboxEdit.selectAll()
-                refreshSuggestions(raw)
-            } else {
-                omniboxEdit.gravity = Gravity.CENTER
-                suggestionsList.visibility = View.GONE
-                omniboxEdit.setText(storage.formatOmniboxLabel(tab.url))
-            }
-        }
-
-        omniboxEdit.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                if (omniboxEdit.hasFocus()) refreshSuggestions(s?.toString() ?: "")
-            }
-            override fun afterTextChanged(s: Editable?) {}
-        })
-
-        omniboxEdit.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_SEARCH) {
-                val input = omniboxEdit.text.toString()
-                omniboxEdit.clearFocus()
-                hideKeyboard()
-                suggestionsList.visibility = View.GONE
-                activeTab()?.let { loadIntoTab(it, storage.resolveOmniboxInput(input)) }
-                true
-            } else false
-        }
-
-        btnShields.setOnClickListener {
-            val tab = activeTab() ?: return@setOnClickListener
-            val host = if (tab.url.startsWith("http")) Uri.parse(tab.url).host ?: tab.url else "lynxion"
-            PopupsAndSheets.showShieldsPopup(
-                context = this,
-                palette = currentPalette(),
-                host = host,
-                tabBlocked = tab.blockedCount,
-                storage = storage,
-                onChanged = {
-                    applyRuntimePreferences()
-                    updateToolbarState()
-                },
-                onReloadActive = {
-                    if (tab.url.startsWith("lynxion://")) loadIntoTab(tab, tab.url)
-                    else tab.session.reload()
-                },
-                onOpenFullShields = { openNativeSettings("shields") }
-            )
-        }
-
-        btnHome.setOnClickListener {
-            activeTab()?.let { loadIntoTab(it, "lynxion://newtab") }
-        }
-
-        btnTabGridWrap.setOnClickListener { setTabGridVisible(!tabGridOpen) }
-
-        btnNewTabGrid.setOnClickListener {
-            setTabGridVisible(false)
-            createNewTab("lynxion://newtab", isPrivate = false, select = true)
-        }
-        btnNewPrivateTab.setOnClickListener {
-            setTabGridVisible(false)
-            createNewTab("lynxion://newtab", isPrivate = true, select = true)
-        }
-        btnCloseGrid.setOnClickListener { setTabGridVisible(false) }
-
-        btnMenuWrap.setOnClickListener {
-            val tab = activeTab() ?: return@setOnClickListener
-            if (isDockCompact) setDockCompact(false)
-            PopupsAndSheets.showHamburgerMenu(
-                context = this,
-                palette = currentPalette(),
-                tab = tab,
-                storage = storage,
-                isBookmarked = storage.isBookmarked(tab.url)
-            ) { cmd ->
-                when {
-                    cmd == "back" -> tab.session.goBack()
-                    cmd == "forward" -> tab.session.goForward()
-                    cmd == "reload" -> {
-                        if (tab.url.startsWith("lynxion://")) loadIntoTab(tab, tab.url)
-                        else tab.session.reload()
-                    }
-                    cmd == "bookmark" -> {
-                        val added = storage.toggleBookmark(tab.title, tab.url)
-                        Toast.makeText(this, if (added) "Bookmarked" else "Bookmark removed", Toast.LENGTH_SHORT).show()
-                    }
-                    cmd == "newTab" -> createNewTab("lynxion://newtab", isPrivate = false, select = true)
-                    cmd == "newPrivateTab" -> createNewTab("lynxion://newtab", isPrivate = true, select = true)
-                    cmd == "commandPalette" -> openCommandPalette()
-                    cmd == "mediaPlayer" -> openMediaPlayerForActiveTab()
-                    cmd == "mediaDownloader" -> PopupsAndSheets.showMediaDownloaderSheet(
-                        this, currentPalette(), tab.url, storage.settings.liquidGlass
-                    ) { dlUrl -> startAndroidDownload(dlUrl) }
-                    cmd == "share" -> {
-                        val si = Intent(Intent.ACTION_SEND).apply {
-                            type = "text/plain"
-                            putExtra(Intent.EXTRA_SUBJECT, tab.title)
-                            putExtra(Intent.EXTRA_TEXT, tab.url)
-                        }
-                        startActivity(Intent.createChooser(si, "Share Page"))
-                    }
-                    cmd == "readerView" -> tab.session.load(
-                        GeckoSession.Loader().uri("javascript:void(window.__lynxionToggleReaderView&&window.__lynxionToggleReaderView())")
-                    )
-                    cmd == "findInPage" -> {
-                        findInPageBar.visibility = View.VISIBLE
-                        findInput.requestFocus()
-                    }
-                    cmd == "toggleDesktop" -> {
-                        tab.desktopMode = !tab.desktopMode
-                        tab.session.settings.userAgentMode = if (tab.desktopMode) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
-                        tab.session.reload()
-                    }
-                    cmd == "bookmarks" -> openNativeBookmarks()
-                    cmd == "downloads" -> openNativeDownloads()
-                    cmd == "settings" -> openNativeSettings("root")
-                    cmd.startsWith("url:") -> loadIntoTab(tab, cmd.removePrefix("url:"))
-                }
-            }
-        }
-
-        findInput.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                val q = s?.toString() ?: ""
-                if (q.isNotEmpty()) activeTab()?.session?.finder?.find(q, 0)
-                else activeTab()?.session?.finder?.clear()
-            }
-            override fun afterTextChanged(s: Editable?) {}
-        })
-        findNextBtn.setOnClickListener {
-            val q = findInput.text.toString()
-            if (q.isNotEmpty()) activeTab()?.session?.finder?.find(q, 0)
-        }
-        findPrevBtn.setOnClickListener {
-            val q = findInput.text.toString()
-            if (q.isNotEmpty()) activeTab()?.session?.finder?.find(q, GeckoSession.FINDER_FIND_BACKWARDS)
-        }
-        findCloseBtn.setOnClickListener {
-            findInPageBar.visibility = View.GONE
-            activeTab()?.session?.finder?.clear()
-            hideKeyboard()
-        }
-
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                when {
-                    suggestionsList.visibility == View.VISIBLE -> {
-                        suggestionsList.visibility = View.GONE
-                        omniboxEdit.clearFocus()
-                    }
-                    findInPageBar.visibility == View.VISIBLE -> {
-                        findInPageBar.visibility = View.GONE
-                        activeTab()?.session?.finder?.clear()
-                    }
-                    tabGridOpen -> setTabGridVisible(false)
-                    activeTab()?.canGoBack == true -> activeTab()?.session?.goBack()
-                    else -> {
-                        isEnabled = false
-                        onBackPressedDispatcher.onBackPressed()
-                    }
-                }
-            }
-        })
-    }
-
-    private fun openNativeSettings(route: String) {
-        val intent = Intent(this, SettingsActivity::class.java)
-        intent.putExtra(SettingsActivity.EXTRA_ROUTE, route)
-        val opts = ActivityOptionsCompat.makeCustomAnimation(
-            this,
-            R.anim.page_enter_up,
-            R.anim.page_bg_pause
-        )
-        startActivity(intent, opts.toBundle())
-    }
-
-    private fun openNativeDownloads() {
-        val intent = Intent(this, DownloadsActivity::class.java)
-        val opts = ActivityOptionsCompat.makeCustomAnimation(
-            this,
-            R.anim.page_enter_up,
-            R.anim.page_bg_pause
-        )
-        startActivity(intent, opts.toBundle())
-    }
-
-    private fun openNativeBookmarks() {
-        val tab = activeTab()
-        val intent = Intent(this, BookmarksActivity::class.java).apply {
-            if (tab != null) {
-                putExtra(BookmarksActivity.EXTRA_CURRENT_TITLE, tab.title)
-                putExtra(BookmarksActivity.EXTRA_CURRENT_URL, tab.url)
-            }
-        }
-        val opts = ActivityOptionsCompat.makeCustomAnimation(
-            this,
-            R.anim.page_enter_up,
-            R.anim.page_bg_pause
-        )
-        startActivity(intent, opts.toBundle())
-    }
-
-    private fun refreshSuggestions(query: String) {
-        val list = storage.omniboxSuggestions(query)
-        if (list.isEmpty()) {
-            suggestionsList.visibility = View.GONE
-        } else {
-            suggestionsAdapter.update(list, currentPalette())
-            suggestionsList.visibility = View.VISIBLE
-        }
-    }
-
-    private fun activeTab(): TabRecord? = tabs.firstOrNull { it.id == activeTabId }
-
     private fun createNewTab(initialUrl: String, isPrivate: Boolean, select: Boolean): TabRecord {
         val sessSettings = GeckoSessionSettings.Builder()
             .usePrivateMode(isPrivate)
@@ -756,7 +401,7 @@ class MainActivity : AppCompatActivity() {
         tabs.add(tab)
         if (select) switchToTab(tab.id)
         loadIntoTab(tab, initialUrl)
-        updateToolbarState()
+        uiRevision++
         return tab
     }
 
@@ -770,15 +415,17 @@ class MainActivity : AppCompatActivity() {
             ) {
                 val u = url ?: return
                 if (!u.startsWith("data:")) tab.url = u
-                if (tab.id == activeTabId && !omniboxEdit.hasFocus()) updateToolbarState()
+                if (tab.id == activeTabId) uiRevision++
             }
 
             override fun onCanGoBack(session: GeckoSession, canGoBack: Boolean) {
                 tab.canGoBack = canGoBack
+                if (tab.id == activeTabId) uiRevision++
             }
 
             override fun onCanGoForward(session: GeckoSession, canGoForward: Boolean) {
                 tab.canGoForward = canGoForward
+                if (tab.id == activeTabId) uiRevision++
             }
 
             override fun onLoadRequest(session: GeckoSession, request: GeckoSession.NavigationDelegate.LoadRequest): GeckoResult<AllowOrDeny>? {
@@ -809,7 +456,7 @@ class MainActivity : AppCompatActivity() {
                     if (low.contains("doubleclick") || low.contains("popads") || low.contains("propellerads")) {
                         tab.blockedCount++
                         storage.incrementBlockedAds(1L)
-                        runOnUiThread { updateToolbarState() }
+                        runOnUiThread { uiRevision++ }
                         return GeckoResult.fromValue(null)
                     }
                 }
@@ -822,17 +469,17 @@ class MainActivity : AppCompatActivity() {
             override fun onPageStart(session: GeckoSession, url: String) {
                 tab.isLoading = true
                 lastScrollY = 0
-                setDockCompact(false)
+                isDockCompact = false
                 if (!url.startsWith("data:")) {
                     tab.blockedCount = 0
                     tab.url = url
                 }
-                if (tab.id == activeTabId) updateToolbarState()
+                if (tab.id == activeTabId) uiRevision++
             }
 
             override fun onProgressChange(session: GeckoSession, progress: Int) {
                 tab.progress = progress
-                if (tab.id == activeTabId) updateToolbarState()
+                if (tab.id == activeTabId) uiRevision++
             }
 
             override fun onPageStop(session: GeckoSession, success: Boolean) {
@@ -842,13 +489,16 @@ class MainActivity : AppCompatActivity() {
                     storage.recordVisit(tab.title, tab.url, tab.isPrivate)
                 }
                 storage.saveSessionUrls(tabs.filter { !it.isPrivate }.map { it.url })
-                if (tab.id == activeTabId) updateToolbarState()
+                if (tab.id == activeTabId) uiRevision++
             }
         }
 
         tab.session.contentDelegate = object : GeckoSession.ContentDelegate {
             override fun onTitleChange(session: GeckoSession, title: String?) {
-                if (!title.isNullOrBlank()) tab.title = title
+                if (!title.isNullOrBlank()) {
+                    tab.title = title
+                    if (tab.id == activeTabId) uiRevision++
+                }
             }
 
             override fun onCrash(session: GeckoSession) {
@@ -886,10 +536,9 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Scroll-collapse floating glass dock between Image 1 (expanded) and Image 2 (compact)
         tab.session.scrollDelegate = object : GeckoSession.ScrollDelegate {
             override fun onScrollChanged(session: GeckoSession, scrollX: Int, scrollY: Int) {
-                if (tab.id != activeTabId || !storage.settings.compactDockOnScroll || omniboxEdit.hasFocus() || tabGridOpen) return
+                if (tab.id != activeTabId || !storage.settings.compactDockOnScroll || omniboxFocused || tabGridOpen) return
                 val now = System.currentTimeMillis()
                 if (now - lastDockToggleMs < 320L) {
                     lastScrollY = scrollY
@@ -897,38 +546,19 @@ class MainActivity : AppCompatActivity() {
                 }
                 val dy = scrollY - lastScrollY
                 if (scrollY > 48 && dy > 16) {
-                    setDockCompact(true)
+                    isDockCompact = true
+                    lastDockToggleMs = now
                 } else if (scrollY <= 24 || dy < -18) {
-                    setDockCompact(false)
+                    isDockCompact = false
+                    lastDockToggleMs = now
                 }
                 lastScrollY = scrollY
             }
         }
     }
 
-    private fun setDockCompact(compact: Boolean) {
-        if (isDockCompact == compact) return
-        isDockCompact = compact
-        lastDockToggleMs = System.currentTimeMillis()
-        val d = resources.displayMetrics.density
-        TransitionManager.beginDelayedTransition(bottomBarHost)
-        btnShields.visibility = if (compact) View.GONE else View.VISIBLE
-        btnHome.visibility = if (!compact && storage.settings.showHomeButton) View.VISIBLE else View.GONE
-        btnTabGridWrap.visibility = if (compact) View.GONE else View.VISIBLE
-        val pillLp = omniboxPill.layoutParams
-        pillLp.height = ((if (compact) 38f else 44f) * d).toInt()
-        omniboxPill.layoutParams = pillLp
-        val menuLp = btnMenuWrap.layoutParams
-        val mSz = ((if (compact) 38f else 44f) * d).toInt()
-        menuLp.width = mSz
-        menuLp.height = mSz
-        btnMenuWrap.layoutParams = menuLp
-        applyDockGlassStyle(currentPalette())
-    }
-
     private fun loadIntoTab(tab: TabRecord, targetUrl: String) {
         val low = targetUrl.lowercase()
-        // Route mobile settings & sub-settings to native iOS SettingsActivity instead of HTML page
         when {
             low.startsWith("lynxion://settings") -> { openNativeSettings("root"); return }
             low.startsWith("lynxion://experiments") -> { openNativeSettings("experiments"); return }
@@ -945,27 +575,26 @@ class MainActivity : AppCompatActivity() {
         if (low.startsWith("lynxion://")) {
             tab.title = storage.formatOmniboxLabel(targetUrl).ifBlank { "New Tab" }
             val html = LynxionPages.buildPageHtml(this, targetUrl, storage, isLightTheme())
-            if (tab.id == activeTabId) {
-                geckoView.animate().cancel()
-                geckoView.alpha = 0f
-                geckoView.animate().alpha(1f).setDuration(220L).start()
-            }
             tab.session.load(GeckoSession.Loader().data(html.toByteArray(Charsets.UTF_8), "text/html"))
         } else {
             tab.session.load(GeckoSession.Loader().uri(targetUrl))
         }
-        updateToolbarState()
+        uiRevision++
     }
 
     private fun switchToTab(id: Long) {
         val tab = tabs.firstOrNull { it.id == id } ?: return
         activeTabId = id
-        geckoView.animate().cancel()
-        geckoView.alpha = 0.72f
         geckoView.setSession(tab.session)
-        geckoView.animate().alpha(1f).setDuration(180L).start()
-        setDockCompact(false)
-        updateToolbarState()
+        isDockCompact = false
+        uiRevision++
+    }
+
+    private fun switchAdjacentTab(delta: Int) {
+        if (tabs.size <= 1) return
+        val idx = tabs.indexOfFirst { it.id == activeTabId }.coerceAtLeast(0)
+        val next = (idx + delta).coerceIn(0, tabs.lastIndex)
+        if (next != idx) switchToTab(tabs[next].id)
     }
 
     private fun closeTab(id: Long) {
@@ -975,201 +604,117 @@ class MainActivity : AppCompatActivity() {
         removed.session.close()
         if (tabs.isEmpty()) {
             createNewTab("lynxion://newtab", isPrivate = false, select = true)
-            setTabGridVisible(false)
+            tabGridOpen = false
             return
         }
         if (activeTabId == id) {
             val nextIdx = (idx - 1).coerceAtLeast(0).coerceAtMost(tabs.lastIndex)
             switchToTab(tabs[nextIdx].id)
         }
-        tabGridAdapter.updateState(activeTabId, currentPalette())
         storage.saveSessionUrls(tabs.filter { !it.isPrivate }.map { it.url })
-        updateToolbarState()
+        uiRevision++
     }
 
-    private fun setTabGridVisible(visible: Boolean) {
-        tabGridOpen = visible
-        val dev = DeviceLayout.measure(this, latestLayoutInfo)
-        val cols = dev.tabColumns(storage.settings.tabGridColumns)
-        val d = resources.displayMetrics.density
-        if (visible) {
-            setDockCompact(false)
-            val active = activeTab()
-            if (active != null) {
-                geckoView.capturePixels().accept({ bmp ->
-                    if (bmp != null) {
-                        active.thumbnail = bmp
-                        runOnUiThread {
-                            tabGridAdapter.updateState(activeTabId, currentPalette(), storage.settings.liquidGlass, dev.tabCardHeightPx(d))
-                        }
-                    }
-                }, {})
+    private fun openTabGrid() {
+        isDockCompact = false
+        val active = activeTab()
+        if (active != null) {
+            geckoView.capturePixels().accept({ bmp ->
+                if (bmp != null) {
+                    active.thumbnail = bmp
+                    runOnUiThread { uiRevision++ }
+                }
+            }, {})
+        }
+        tabGridOpen = true
+    }
+
+    private fun handleCommand(cmd: String) {
+        val tab = activeTab()
+        when {
+            cmd == "back" -> tab?.session?.goBack()
+            cmd == "forward" -> tab?.session?.goForward()
+            cmd == "reload" -> reloadActiveTab()
+            cmd == "bookmark" && tab != null -> {
+                val added = storage.toggleBookmark(tab.title, tab.url)
+                uiRevision++
+                Toast.makeText(this, if (added) "Bookmarked" else "Bookmark removed", Toast.LENGTH_SHORT).show()
             }
-            (tabGridRecycler.layoutManager as? GridLayoutManager)?.spanCount = cols
-            tabGridAdapter.updateState(activeTabId, currentPalette(), storage.settings.liquidGlass, dev.tabCardHeightPx(d))
-            LiquidGlass.applyBackdropBlur(geckoView, storage.settings.liquidGlass, 18f)
-            tabGridOverlay.alpha = 0f
-            tabGridOverlay.visibility = View.VISIBLE
-            tabGridOverlay.animate().alpha(1f).setDuration(170).start()
-        } else {
-            LiquidGlass.applyBackdropBlur(geckoView, false)
-            tabGridOverlay.animate().alpha(0f).setDuration(140).withEndAction {
-                tabGridOverlay.visibility = View.GONE
-            }.start()
-        }
-    }
-
-    private fun updateToolbarState() {
-        val tab = activeTab() ?: return
-
-        if (!omniboxEdit.hasFocus()) {
-            omniboxEdit.setText(storage.formatOmniboxLabel(tab.url))
-        }
-
-        btnHome.visibility = if (!isDockCompact && storage.settings.showHomeButton) View.VISIBLE else View.GONE
-
-        val host = if (tab.url.startsWith("http")) Uri.parse(tab.url).host ?: "" else ""
-        val sitePaused = host.isNotEmpty() && storage.isHostShieldsPaused(host)
-        val shieldCol = when {
-            tab.isPrivate -> Color.parseColor("#A855F7")
-            !storage.settings.adblockEnabled || storage.settings.adblockLevel == "off" || sitePaused -> Color.parseColor("#71717A")
-            tab.url.startsWith("http://") -> Color.parseColor("#F59E0B")
-            else -> Color.parseColor("#22C55E")
-        }
-        btnShields.setColorFilter(shieldCol)
-
-        if (tab.isLoading && tab.progress in 1..99) {
-            pageProgress.visibility = View.VISIBLE
-            pageProgress.progress = tab.progress
-        } else {
-            pageProgress.visibility = View.GONE
-        }
-    }
-
-    private fun applyDockGlassStyle(pal: ThemePalette) {
-        val d = resources.displayMetrics.density
-        val glass = storage.settings.liquidGlass
-
-        floatingBottomDock.background = if (isDockCompact) {
-            GradientDrawable().apply { setColor(Color.TRANSPARENT) }
-        } else {
-            LiquidGlass.cardDrawable(pal, glass, 999f, d, elevated = false)
-        }
-
-        omniboxPill.background = LiquidGlass.pillDrawable(pal, glass, d, compact = isDockCompact, oval = false)
-        btnTabGridWrap.background = LiquidGlass.pillDrawable(pal, glass, d, compact = isDockCompact, oval = true)
-        btnMenuWrap.background = LiquidGlass.pillDrawable(pal, glass, d, compact = isDockCompact, oval = true)
-    }
-
-    private fun applyTheme() {
-        val pal = currentPalette()
-        val glass = storage.settings.liquidGlass
-        val d = resources.displayMetrics.density
-        val dev = DeviceLayout.measure(this, latestLayoutInfo)
-
-        WindowCompat.getInsetsController(window, rootContainer).apply {
-            isAppearanceLightStatusBars = pal.light
-            isAppearanceLightNavigationBars = pal.light
-        }
-        rootContainer.setBackgroundColor(pal.bgPrimary)
-        statusBarScrim.setBackgroundColor(
-            if (glass) {
-                if (pal.light) Color.argb(215, 240, 243, 250) else Color.argb(215, 16, 17, 22)
-            } else pal.bgPrimary
-        )
-        bottomBarHost.setBackgroundColor(
-            if (glass) {
-                if (pal.light) Color.argb(215, 240, 243, 250) else Color.argb(215, 16, 17, 22)
-            } else pal.bgPrimary
-        )
-        bottomBarDivider.setBackgroundColor(
-            if (glass) (if (pal.light) Color.argb(40, 0, 0, 0) else Color.argb(46, 255, 255, 255))
-            else pal.border
-        )
-        tabGridOverlay.background = if (glass) {
-            GradientDrawable().apply {
-                setColor(if (pal.light) Color.argb(205, 240, 244, 252) else Color.argb(196, 14, 15, 20))
+            cmd == "newTab" -> createNewTab("lynxion://newtab", isPrivate = false, select = true)
+            cmd == "newPrivateTab" -> createNewTab("lynxion://newtab", isPrivate = true, select = true)
+            cmd == "commandPalette" -> activeSheet = ActiveBrowserSheet.COMMAND_PALETTE
+            cmd == "mediaPlayer" -> activeSheet = ActiveBrowserSheet.MEDIA_PLAYER
+            cmd == "mediaDownloader" -> activeSheet = ActiveBrowserSheet.MEDIA_DOWNLOADER
+            cmd == "readerView" -> tab?.session?.load(GeckoSession.Loader().uri("javascript:void(window.__lynxionToggleReaderView&&window.__lynxionToggleReaderView())"))
+            cmd == "findInPage" -> findBarVisible = true
+            cmd == "toggleDesktop" && tab != null -> {
+                tab.desktopMode = !tab.desktopMode
+                tab.session.settings.userAgentMode = if (tab.desktopMode) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
+                tab.session.reload()
+                uiRevision++
             }
-        } else {
-            GradientDrawable().apply { setColor(pal.bgPrimary) }
+            cmd == "share" && tab != null -> {
+                val si = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, tab.title)
+                    putExtra(Intent.EXTRA_TEXT, tab.url)
+                }
+                startActivity(Intent.createChooser(si, "Share Page"))
+            }
+            cmd == "bookmarks" -> openNativeBookmarks()
+            cmd == "downloads" -> openNativeDownloads()
+            cmd == "settings" -> openNativeSettings("root")
+            cmd == "shieldsSettings" -> openNativeSettings("shields")
+            cmd.startsWith("url:") && tab != null -> loadIntoTab(tab, cmd.removePrefix("url:"))
         }
-        tabGridTitle.setTextColor(pal.textPrimary)
-        tabGridLogo.setImageResource(if (pal.light) R.drawable.symbolic_light else R.drawable.symbolic_dark)
+    }
 
-        btnNewPrivateTab.setTextColor(pal.textPrimary)
-        btnNewPrivateTab.background = LiquidGlass.pillDrawable(pal, glass, d, compact = false, oval = false)
-        btnNewTabGrid.background = LiquidGlass.accentPillDrawable(pal, glass, d)
-        btnCloseGrid.setTextColor(pal.textMuted)
+    private fun openNativeSettings(route: String) {
+        val intent = Intent(this, SettingsActivity::class.java).putExtra(SettingsActivity.EXTRA_ROUTE, route)
+        val opts = ActivityOptionsCompat.makeCustomAnimation(this, R.anim.page_enter_up, R.anim.page_bg_pause)
+        startActivity(intent, opts.toBundle())
+    }
 
-        applyDockGlassStyle(pal)
-        omniboxEdit.setTextColor(pal.textPrimary)
-        omniboxEdit.setHintTextColor(pal.textMuted)
-        omniboxEdit.hint = "Search ${storage.settings.searchEngine} or link"
+    private fun openNativeDownloads() {
+        val opts = ActivityOptionsCompat.makeCustomAnimation(this, R.anim.page_enter_up, R.anim.page_bg_pause)
+        startActivity(Intent(this, DownloadsActivity::class.java), opts.toBundle())
+    }
 
-        val iconTint = if (pal.light) Color.parseColor("#16161A") else Color.WHITE
-        btnHome.setColorFilter(iconTint)
-        btnTabGridIcon.setColorFilter(iconTint)
-        btnMenuIcon.setColorFilter(iconTint)
-
-        suggestionsList.background = LiquidGlass.cardDrawable(pal, glass, 20f, d, elevated = true)
-        findInPageBar.background = LiquidGlass.pillDrawable(pal, glass, d, compact = false, oval = false)
-        findInput.setTextColor(pal.textPrimary)
-        findInput.setHintTextColor(pal.textMuted)
-        findPrevBtn.setTextColor(pal.textPrimary)
-        findNextBtn.setTextColor(pal.textPrimary)
-        findCloseBtn.setTextColor(pal.textMuted)
-
-        if (::tabGridAdapter.isInitialized) {
-            tabGridAdapter.updateState(activeTabId, pal, glass, dev.tabCardHeightPx(d))
+    private fun openNativeBookmarks() {
+        val tab = activeTab()
+        val intent = Intent(this, BookmarksActivity::class.java).apply {
+            if (tab != null) {
+                putExtra(BookmarksActivity.EXTRA_CURRENT_TITLE, tab.title)
+                putExtra(BookmarksActivity.EXTRA_CURRENT_URL, tab.url)
+            }
         }
+        val opts = ActivityOptionsCompat.makeCustomAnimation(this, R.anim.page_enter_up, R.anim.page_bg_pause)
+        startActivity(intent, opts.toBundle())
     }
 
     private fun startAndroidDownload(url: String) {
         try {
             val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            val filename = Uri.parse(url).lastPathSegment?.takeIf { it.isNotBlank() } ?: "download.bin"
+            val fn = Uri.parse(url).lastPathSegment?.takeIf { it.isNotBlank() } ?: "download.bin"
             val req = DownloadManager.Request(Uri.parse(url))
-                .setTitle(filename)
+                .setTitle(fn)
                 .setDescription("Downloading with Lynxion")
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, filename)
+                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fn)
             dm.enqueue(req)
-            storage.recordDownload(filename, url, filename, "started")
-            Toast.makeText(this, "Downloading $filename", Toast.LENGTH_SHORT).show()
+            storage.recordDownload(fn, url, fn, "started")
+            uiRevision++
+            Toast.makeText(this, "Downloading $fn", Toast.LENGTH_SHORT).show()
         } catch (_: Exception) {
             Toast.makeText(this, "Could not start download", Toast.LENGTH_SHORT).show()
         }
     }
 
-    private fun checkGitHubReleaseJson(): JSONObject {
-        val out = JSONObject()
-        try {
-            val conn = (URL(LynxionTheme.GITHUB_RELEASES_API).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 5000
-                readTimeout = 8000
-                setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", "Lynxion-Android/${LynxionTheme.VERSION}")
-            }
-            val code = conn.responseCode
-            if (code == 404) {
-                out.put("ok", true)
-                out.put("msg", "No releases published yet at NebulynxTechnologies/browser.")
-            } else if (code in 200..299) {
-                val doc = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-                val tag = doc.optString("tag_name")
-                out.put("ok", true)
-                out.put("latestVersion", tag)
-                out.put("msg", if (tag.isNotBlank()) "Latest GitHub release: $tag" else "Up to date (v${LynxionTheme.VERSION}).")
-            } else {
-                out.put("ok", false)
-                out.put("msg", "GitHub Releases returned HTTP $code")
-            }
-            conn.disconnect()
-        } catch (_: Exception) {
-            out.put("ok", false)
-            out.put("msg", "Could not reach GitHub Releases.")
-        }
-        return out
+    private fun dispatchMediaActionToActiveTab(action: String) {
+        val safeAction = action.replace("'", "")
+        activeTab()?.session?.load(
+            GeckoSession.Loader().uri("javascript:void(window.__lynxionMediaAction&&window.__lynxionMediaAction('$safeAction'))")
+        )
     }
 
     private fun buildShieldsConfigJson(): JSONObject {
@@ -1203,55 +748,534 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun openCommandPalette() {
-        PopupsAndSheets.showCommandPalette(
-            context = this,
-            palette = currentPalette(),
-            tabs = tabs,
-            storage = storage,
-            onSelectTab = { id -> switchToTab(id) },
-            onNavigate = { u -> activeTab()?.let { loadIntoTab(it, u) } },
-            onCommand = { cmd ->
-                when (cmd) {
-                    "newTab" -> createNewTab("lynxion://newtab", isPrivate = false, select = true)
-                    "newPrivateTab" -> createNewTab("lynxion://newtab", isPrivate = true, select = true)
-                    "toggleDesktop" -> activeTab()?.let { t ->
-                        t.desktopMode = !t.desktopMode
-                        t.session.settings.userAgentMode = if (t.desktopMode) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
-                        t.session.reload()
-                    }
-                    "readerView" -> activeTab()?.session?.load(
-                        GeckoSession.Loader().uri("javascript:void(window.__lynxionToggleReaderView&&window.__lynxionToggleReaderView())")
+    private fun checkGitHubReleaseJson(): JSONObject {
+        val out = JSONObject()
+        try {
+            val conn = (URL(LynxionTheme.GITHUB_RELEASES_API).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 5000
+                readTimeout = 8000
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "Lynxion-Android/${LynxionTheme.VERSION}")
+            }
+            val code = conn.responseCode
+            if (code == 404) {
+                out.put("ok", true); out.put("msg", "No releases published yet at NebulynxTechnologies/browser.")
+            } else if (code in 200..299) {
+                val doc = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                val tag = doc.optString("tag_name")
+                out.put("ok", true); out.put("latestVersion", tag)
+                out.put("msg", if (tag.isNotBlank()) "Latest GitHub release: $tag" else "Up to date (v${LynxionTheme.VERSION}).")
+            } else {
+                out.put("ok", false); out.put("msg", "GitHub Releases returned HTTP $code")
+            }
+            conn.disconnect()
+        } catch (_: Exception) {
+            out.put("ok", false); out.put("msg", "Could not reach GitHub Releases.")
+        }
+        return out
+    }
+
+    // ------------------ Pure Compose + Kyant0/AndroidLiquidGlass + Chrome Gestures UI ------------------
+
+    @Composable
+    private fun MainBrowserScreen() {
+        val _rev = uiRevision
+        val config = LocalConfiguration.current
+        val dev = remember(config, latestLayoutInfo) { DeviceLayout.measure(this, latestLayoutInfo) }
+        val pal = currentPalette()
+        val glass = storage.settings.liquidGlass
+        val tab = activeTab()
+        val backdrop = rememberLayerBackdrop()
+
+        val focusManager = LocalFocusManager.current
+        val keyboard = LocalSoftwareKeyboardController.current
+        val omniboxFocusReq = remember { FocusRequester() }
+        val findFocusReq = remember { FocusRequester() }
+
+        var findQuery by remember { mutableStateOf("") }
+        var omniboxField by remember(activeTabId, _rev) {
+            val label = storage.formatOmniboxLabel(tab?.url ?: "")
+            mutableStateOf(TextFieldValue(if (omniboxFocused) (if (tab?.url == "lynxion://newtab") "" else tab?.url ?: "") else label))
+        }
+
+        LaunchedEffect(omniboxFocused) {
+            if (omniboxFocused) {
+                val raw = if (tab?.url == "lynxion://newtab") "" else tab?.url ?: ""
+                omniboxField = TextFieldValue(raw, TextRange(0, raw.length))
+            }
+        }
+        LaunchedEffect(omniboxFocusTrigger) {
+            if (omniboxFocusTrigger > 0) {
+                omniboxFocusReq.requestFocus()
+            }
+        }
+        LaunchedEffect(findBarVisible) {
+            if (findBarVisible) findFocusReq.requestFocus()
+        }
+        LaunchedEffect(pal.light, _rev) {
+            WindowCompat.getInsetsController(window, window.decorView).apply {
+                isAppearanceLightStatusBars = pal.light
+                isAppearanceLightNavigationBars = pal.light
+            }
+        }
+
+        // Back button precedence matching Chrome
+        BackHandler {
+            when {
+                activeSheet != ActiveBrowserSheet.NONE -> activeSheet = ActiveBrowserSheet.NONE
+                omniboxFocused -> focusManager.clearFocus()
+                findBarVisible -> {
+                    findBarVisible = false
+                    findQuery = ""
+                    tab?.session?.finder?.clear()
+                }
+                tabGridOpen -> tabGridOpen = false
+                tab?.canGoBack == true -> tab.session.goBack()
+                else -> finish()
+            }
+        }
+
+        // Chrome Gesture States (Pull-to-Refresh + Edge Back/Forward + Omnibox Swipe)
+        var pullRefreshOffset by remember { mutableFloatStateOf(0f) }
+        var leftEdgeSwipe by remember { mutableFloatStateOf(0f) }
+        var rightEdgeSwipe by remember { mutableFloatStateOf(0f) }
+        var omniboxDragX by remember { mutableFloatStateOf(0f) }
+        var omniboxDragY by remember { mutableFloatStateOf(0f) }
+
+        val dockMaxWidthDp = (dev.dockMaxWidthPx(resources.displayMetrics.density) / resources.displayMetrics.density)
+        val suggestions = remember(omniboxFocused, omniboxField.text, _rev) {
+            if (omniboxFocused) storage.omniboxSuggestions(omniboxField.text) else emptyList()
+        }
+
+        LynxionAmbientBackdropCanvas(
+            backdrop = backdrop,
+            palette = pal,
+            liquidGlass = glass,
+            accentTint = storage.settings.accentTint
+        ) {
+            // Bounded main column: Status bar scrim TOP -> GeckoView MIDDLE -> Bottom bar backdrop BOTTOM
+            Column(modifier = Modifier.fillMaxSize()) {
+                // 1. Dedicated Top Status Bar Scrim (content never goes under status bar)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            if (glass) (if (pal.light) Color(0xDAEBF0FA) else Color(0xDA101218))
+                            else Color(pal.bgPrimary)
+                        )
+                        .statusBarsPadding()
+                )
+
+                // 2. Bounded Web Content + Progress + Chrome Edge/Pull Gestures
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                ) {
+                    AndroidView(
+                        factory = { geckoView },
+                        modifier = Modifier.fillMaxSize()
                     )
-                    "mediaPlayer" -> openMediaPlayerForActiveTab()
-                    "bookmarks" -> openNativeBookmarks()
-                    "downloads" -> openNativeDownloads()
-                    "settings" -> openNativeSettings("root")
+
+                    if (tab != null && tab.isLoading && tab.progress in 1..99) {
+                        LinearProgressIndicator(
+                            progress = { tab.progress / 100f },
+                            color = Color(pal.accentColor),
+                            trackColor = Color.Transparent,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.5.dp)
+                                .align(Alignment.TopCenter)
+                        )
+                    }
+
+                    // Chrome Pull-to-Refresh Gesture Zone (top strip when at scroll top)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(26.dp)
+                            .align(Alignment.TopCenter)
+                            .pointerInput(tab?.id) {
+                                detectVerticalDragGestures(
+                                    onDragEnd = {
+                                        if (pullRefreshOffset > 90f) reloadActiveTab()
+                                        pullRefreshOffset = 0f
+                                    },
+                                    onDragCancel = { pullRefreshOffset = 0f },
+                                    onVerticalDrag = { _, dy ->
+                                        if (lastScrollY <= 8) {
+                                            pullRefreshOffset = (pullRefreshOffset + dy).coerceIn(0f, 160f)
+                                        }
+                                    }
+                                )
+                            }
+                    )
+
+                    if (pullRefreshOffset > 12f) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = (pullRefreshOffset * 0.35f).dp)
+                                .size(40.dp)
+                                .lynxionGlassSurface(backdrop, glass, pal, cornerRadius = 20.dp, elevated = true),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                "↻",
+                                color = if (pullRefreshOffset > 90f) Color(pal.accentColor) else Color(pal.textPrimary),
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    // Chrome Left-Edge Back Swipe Gesture
+                    Box(
+                        modifier = Modifier
+                            .width(20.dp)
+                            .fillMaxHeight()
+                            .align(Alignment.CenterStart)
+                            .pointerInput(tab?.id, tab?.canGoBack) {
+                                detectHorizontalDragGestures(
+                                    onDragEnd = {
+                                        if (leftEdgeSwipe > 85f && tab?.canGoBack == true) tab.session.goBack()
+                                        leftEdgeSwipe = 0f
+                                    },
+                                    onDragCancel = { leftEdgeSwipe = 0f },
+                                    onHorizontalDrag = { _, dx ->
+                                        if (tab?.canGoBack == true) leftEdgeSwipe = (leftEdgeSwipe + dx).coerceIn(0f, 150f)
+                                    }
+                                )
+                            }
+                    )
+                    if (leftEdgeSwipe > 10f) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .padding(start = (leftEdgeSwipe * 0.25f).dp)
+                                .size(42.dp)
+                                .lynxionGlassSurface(backdrop, glass, pal, cornerRadius = 21.dp, elevated = true),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("‹", color = if (leftEdgeSwipe > 85f) Color(pal.accentColor) else Color(pal.textPrimary), fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    // Chrome Right-Edge Forward Swipe Gesture
+                    Box(
+                        modifier = Modifier
+                            .width(20.dp)
+                            .fillMaxHeight()
+                            .align(Alignment.CenterEnd)
+                            .pointerInput(tab?.id, tab?.canGoForward) {
+                                detectHorizontalDragGestures(
+                                    onDragEnd = {
+                                        if (rightEdgeSwipe > 85f && tab?.canGoForward == true) tab.session.goForward()
+                                        rightEdgeSwipe = 0f
+                                    },
+                                    onDragCancel = { rightEdgeSwipe = 0f },
+                                    onHorizontalDrag = { _, dx ->
+                                        if (tab?.canGoForward == true) rightEdgeSwipe = (rightEdgeSwipe - dx).coerceIn(0f, 150f)
+                                    }
+                                )
+                            }
+                    )
+                    if (rightEdgeSwipe > 10f) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(end = (rightEdgeSwipe * 0.25f).dp)
+                                .size(42.dp)
+                                .lynxionGlassSurface(backdrop, glass, pal, cornerRadius = 21.dp, elevated = true),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("›", color = if (rightEdgeSwipe > 85f) Color(pal.accentColor) else Color(pal.textPrimary), fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                // 3. Dedicated Bottom Bar Host & Backdrop (unobstructed below page, respects IME & navigation bar)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            if (glass) (if (pal.light) Color(0xDAEBF0FA) else Color(0xDA101218))
+                            else Color(pal.bgPrimary)
+                        )
+                        .navigationBarsPadding()
+                        .imePadding(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(0.8.dp)
+                            .background(Color(pal.border).copy(alpha = 0.7f))
+                    )
+
+                    // Omnibox Suggestions Sheet
+                    AnimatedVisibility(visible = omniboxFocused && suggestions.isNotEmpty(), enter = fadeIn() + slideInVertically { it / 3 }, exit = fadeOut()) {
+                        LazyColumn(
+                            modifier = Modifier
+                                .padding(horizontal = 14.dp, vertical = 6.dp)
+                                .widthIn(max = 620.dp)
+                                .fillMaxWidth()
+                                .heightIn(max = 220.dp)
+                                .lynxionGlassSurface(backdrop, glass, pal, cornerRadius = 20.dp, elevated = true)
+                                .padding(6.dp)
+                        ) {
+                            items(suggestions) { rec ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            focusManager.clearFocus()
+                                            keyboard?.hide()
+                                            tab?.let { loadIntoTab(it, rec.url) }
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Text(rec.title, color = Color(pal.textPrimary), fontFamily = LynxionFont, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(rec.url, color = Color(pal.textMuted), fontFamily = LynxionFont, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+
+                    // Find in Page Bar
+                    AnimatedVisibility(visible = findBarVisible, enter = fadeIn() + slideInVertically { it / 2 }, exit = fadeOut()) {
+                        Row(
+                            modifier = Modifier
+                                .padding(horizontal = 14.dp, vertical = 6.dp)
+                                .widthIn(max = 620.dp)
+                                .fillMaxWidth()
+                                .height(44.dp)
+                                .lynxionGlassSurface(backdrop, glass, pal, cornerRadius = 22.dp, elevated = true)
+                                .padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                if (findQuery.isEmpty()) Text("Find in page...", color = Color(pal.textMuted), fontFamily = LynxionFont, fontSize = 13.5.sp)
+                                BasicTextField(
+                                    value = findQuery,
+                                    onValueChange = {
+                                        findQuery = it
+                                        if (it.isNotEmpty()) tab?.session?.finder?.find(it, 0) else tab?.session?.finder?.clear()
+                                    },
+                                    singleLine = true,
+                                    textStyle = TextStyle(color = Color(pal.textPrimary), fontFamily = LynxionFont, fontSize = 13.5.sp),
+                                    cursorBrush = SolidColor(Color(pal.accentColor)),
+                                    modifier = Modifier.fillMaxWidth().focusRequester(findFocusReq)
+                                )
+                            }
+                            Text("↑", color = Color(pal.textPrimary), fontSize = 17.sp, modifier = Modifier.clickable { if (findQuery.isNotEmpty()) tab?.session?.finder?.find(findQuery, GeckoSession.FINDER_FIND_BACKWARDS) }.padding(horizontal = 8.dp))
+                            Text("↓", color = Color(pal.textPrimary), fontSize = 17.sp, modifier = Modifier.clickable { if (findQuery.isNotEmpty()) tab?.session?.finder?.find(findQuery, 0) }.padding(horizontal = 8.dp))
+                            Text("×", color = Color(pal.textMuted), fontSize = 19.sp, modifier = Modifier.clickable {
+                                findBarVisible = false; findQuery = ""; tab?.session?.finder?.clear(); keyboard?.hide()
+                            }.padding(start = 6.dp))
+                        }
+                    }
+
+                    // Floating Bottom Dock powered by Kyant0/AndroidLiquidGlass + Chrome Omnibox Swipes
+                    val dockPadV by animateDpAsState(if (dev.isPhoneLandscape || isDockCompact) 5.dp else 8.dp, label = "dockPadV")
+                    val pillH by animateDpAsState(if (isDockCompact) 38.dp else 44.dp, label = "pillH")
+                    val dockMod = if (dev.isTabletOrUnfolded) Modifier.widthIn(max = dockMaxWidthDp.dp).fillMaxWidth() else Modifier.fillMaxWidth()
+
+                    Row(
+                        modifier = dockMod
+                            .padding(horizontal = 12.dp, vertical = dockPadV)
+                            .then(
+                                if (isDockCompact) Modifier
+                                else Modifier.lynxionGlassSurface(backdrop, glass, pal, cornerRadius = 999.dp, elevated = false)
+                            )
+                            .padding(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val host = if (tab != null && tab.url.startsWith("http")) Uri.parse(tab.url).host ?: "" else ""
+                        val sitePaused = host.isNotEmpty() && storage.isHostShieldsPaused(host)
+                        val shieldTint = when {
+                            tab?.isPrivate == true -> Color(0xFFA855F7)
+                            !storage.settings.adblockEnabled || storage.settings.adblockLevel == "off" || sitePaused -> Color(0xFF71717A)
+                            tab?.url?.startsWith("http://") == true -> Color(0xFFF59E0B)
+                            else -> Color(0xFF22C55E)
+                        }
+
+                        // Inner Pill URL Bar with Chrome Horizontal Tab-Swipe + Swipe-Up for Tab Grid
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(pillH)
+                                .offset { IntOffset((omniboxDragX * 0.25f).roundToInt(), 0) }
+                                .pointerInput(tab?.id, tabs.size, omniboxFocused) {
+                                    if (!omniboxFocused) {
+                                        detectHorizontalDragGestures(
+                                            onDragEnd = {
+                                                if (omniboxDragX > 80f) switchAdjacentTab(-1)
+                                                else if (omniboxDragX < -80f) switchAdjacentTab(+1)
+                                                omniboxDragX = 0f
+                                            },
+                                            onDragCancel = { omniboxDragX = 0f },
+                                            onHorizontalDrag = { _, dx -> omniboxDragX = (omniboxDragX + dx).coerceIn(-220f, 220f) }
+                                        )
+                                    }
+                                }
+                                .pointerInput(tab?.id, omniboxFocused) {
+                                    if (!omniboxFocused) {
+                                        detectVerticalDragGestures(
+                                            onDragEnd = {
+                                                if (omniboxDragY < -75f) openTabGrid()
+                                                omniboxDragY = 0f
+                                            },
+                                            onDragCancel = { omniboxDragY = 0f },
+                                            onVerticalDrag = { _, dy -> omniboxDragY += dy }
+                                        )
+                                    }
+                                }
+                                .lynxionGlassSurface(backdrop, glass, pal, cornerRadius = 999.dp, elevated = true)
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (!isDockCompact) {
+                                Image(
+                                    painter = painterResource(R.drawable.ic_shield_check),
+                                    contentDescription = "Shields",
+                                    colorFilter = ColorFilter.tint(shieldTint),
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clickable { activeSheet = ActiveBrowserSheet.SHIELDS }
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                if (storage.settings.showHomeButton) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_home),
+                                        contentDescription = "Home",
+                                        tint = Color(pal.textPrimary),
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .clickable { tab?.let { loadIntoTab(it, "lynxion://newtab") } }
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                }
+                            }
+
+                            Box(modifier = Modifier.weight(1f), contentAlignment = if (omniboxFocused) Alignment.CenterStart else Alignment.Center) {
+                                if (omniboxField.text.isEmpty()) {
+                                    Text(
+                                        text = "Search ${storage.settings.searchEngine} or link",
+                                        color = Color(pal.textMuted),
+                                        fontFamily = LynxionFont,
+                                        fontSize = 14.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                BasicTextField(
+                                    value = omniboxField,
+                                    onValueChange = { omniboxField = it },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+                                    keyboardActions = KeyboardActions(onGo = {
+                                        val input = omniboxField.text
+                                        focusManager.clearFocus()
+                                        keyboard?.hide()
+                                        tab?.let { loadIntoTab(it, storage.resolveOmniboxInput(input)) }
+                                    }),
+                                    textStyle = TextStyle(
+                                        color = Color(pal.textPrimary),
+                                        fontFamily = LynxionFont,
+                                        fontSize = 14.5.sp,
+                                        textAlign = if (omniboxFocused) TextAlign.Start else TextAlign.Center
+                                    ),
+                                    cursorBrush = SolidColor(Color(pal.accentColor)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .focusRequester(omniboxFocusReq)
+                                        .onFocusChanged { fs ->
+                                            omniboxFocused = fs.isFocused
+                                            if (fs.isFocused) {
+                                                isDockCompact = false
+                                                val raw = if (tab?.url == "lynxion://newtab") "" else tab?.url ?: ""
+                                                omniboxField = TextFieldValue(raw, TextRange(0, raw.length))
+                                            } else {
+                                                omniboxField = TextFieldValue(storage.formatOmniboxLabel(tab?.url ?: ""))
+                                            }
+                                        }
+                                )
+                            }
+                        }
+
+                        if (!isDockCompact) {
+                            Spacer(Modifier.width(6.dp))
+                            LynxionLiquidPillButton(
+                                onClick = { openTabGrid() },
+                                backdrop = backdrop,
+                                liquidGlass = glass,
+                                palette = pal,
+                                modifier = Modifier.size(pillH)
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_tab_grid_4),
+                                    contentDescription = "Tabs",
+                                    tint = Color(pal.textPrimary),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.width(6.dp))
+                        LynxionLiquidPillButton(
+                            onClick = { isDockCompact = false; activeSheet = ActiveBrowserSheet.MENU },
+                            backdrop = backdrop,
+                            liquidGlass = glass,
+                            palette = pal,
+                            modifier = Modifier.size(pillH)
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_menu_two_line),
+                                contentDescription = "Menu",
+                                tint = Color(pal.textPrimary),
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                    }
                 }
             }
-        )
-    }
 
-    private fun openMediaPlayerForActiveTab() {
-        val tab = activeTab()
-        PopupsAndSheets.showMediaPlayerPopup(
-            context = this,
-            palette = currentPalette(),
-            pageTitle = tab?.title ?: "Lynxion Media Player",
-            liquidGlass = storage.settings.liquidGlass,
-            onPageMediaCmd = { action -> dispatchMediaActionToActiveTab(action) }
-        )
-    }
+            // 4. Full-screen Responsive Tab Grid Overlay with Chrome Swipe-to-Close Cards
+            val density = resources.displayMetrics.density
+            TabGridOverlayCompose(
+                visible = tabGridOpen,
+                tabs = tabs.toList(),
+                activeTabId = activeTabId,
+                columns = dev.tabColumns(storage.settings.tabGridColumns),
+                cardHeightDp = (dev.tabCardHeightPx(density) / density).roundToInt(),
+                backdrop = backdrop,
+                liquidGlass = glass,
+                palette = pal,
+                onSelectTab = { switchToTab(it.id); tabGridOpen = false },
+                onCloseTab = { closeTab(it.id) },
+                onNewTab = { priv -> tabGridOpen = false; createNewTab("lynxion://newtab", isPrivate = priv, select = true) },
+                onDismiss = { tabGridOpen = false }
+            )
 
-    private fun dispatchMediaActionToActiveTab(action: String) {
-        val safeAction = action.replace("'", "")
-        activeTab()?.session?.load(
-            GeckoSession.Loader().uri("javascript:void(window.__lynxionMediaAction&&window.__lynxionMediaAction('$safeAction'))")
-        )
-    }
-
-    private fun hideKeyboard() {
-        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-        imm.hideSoftInputFromWindow(omniboxEdit.windowToken, 0)
+            // 5. All Kyant0 Liquid Glass Sheets / Popups (Shields, Menu, Command Palette, Media)
+            BrowserSheetsOverlay(
+                activeSheet = activeSheet,
+                backdrop = backdrop,
+                liquidGlass = glass,
+                palette = pal,
+                tab = tab,
+                storage = storage,
+                rev = _rev,
+                tabs = tabs.toList(),
+                onDismiss = { activeSheet = ActiveBrowserSheet.NONE },
+                onMutateSettings = { applyRuntimePreferences(); uiRevision++ },
+                onCommand = { cmd -> handleCommand(cmd) },
+                onSelectTab = { id -> switchToTab(id) },
+                onNavigate = { u -> tab?.let { loadIntoTab(it, u) } },
+                onDownloadUrl = { u -> startAndroidDownload(u) },
+                onMediaAction = { act -> dispatchMediaActionToActiveTab(act) }
+            )
+        }
     }
 }

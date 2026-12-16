@@ -5,38 +5,54 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.content.res.ColorStateList
 import android.content.res.Configuration
-import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.text.Editable
-import android.text.TextWatcher
-import android.view.Gravity
-import android.view.View
-import android.view.animation.DecelerateInterpolator
-import android.widget.*
-import androidx.activity.OnBackPressedCallback
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.app.ActivityOptionsCompat
-import androidx.core.content.res.ResourcesCompat
-import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.window.layout.WindowInfoTracker
 import androidx.window.layout.WindowLayoutInfo
-import com.google.android.material.materialswitch.MaterialSwitch
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.nebulynx.lynxion.model.LynxionTheme
 import com.nebulynx.lynxion.model.ThemePalette
 import com.nebulynx.lynxion.storage.LynxionStorage
-import com.nebulynx.lynxion.ui.DeviceLayout
-import com.nebulynx.lynxion.ui.LiquidGlass
+import com.nebulynx.lynxion.ui.*
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import org.mozilla.geckoview.StorageController
@@ -51,28 +67,8 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private lateinit var storage: LynxionStorage
-    private lateinit var settingsRoot: LinearLayout
-    private lateinit var settingsStatusBarScrim: View
-    private lateinit var settingsTopBar: LinearLayout
-    private lateinit var btnSettingsBack: TextView
-    private lateinit var tvNavTitle: TextView
-    private lateinit var btnSettingsDone: TextView
-    private lateinit var settingsScroll: ScrollView
-    private lateinit var settingsContent: LinearLayout
-    private lateinit var tvLargeTitle: TextView
-    private lateinit var etSettingsSearch: EditText
-    private lateinit var settingsListHost: LinearLayout
-    private lateinit var targetHost: LinearLayout
-
-    private var currentRoute: String = "root"
-    private var detailRoute: String = "appearance"
-    private var searchQuery: String = ""
-    private var pendingTransitionDir: Int = 0
-    private val routeStack = ArrayDeque<String>()
     private val ioExecutor = Executors.newSingleThreadExecutor()
-    private var latestLayoutInfo: WindowLayoutInfo? = null
-
-    private var outfitTypeface: Typeface? = null
+    private var layoutInfoState by mutableStateOf<WindowLayoutInfo?>(null)
 
     private data class SettingsSearchEntry(
         val title: String,
@@ -92,153 +88,22 @@ class SettingsActivity : AppCompatActivity() {
                 R.anim.page_exit_down
             )
         }
-        setContentView(R.layout.activity_settings)
-
         storage = LynxionStorage(applicationContext)
-        outfitTypeface = ResourcesCompat.getFont(this, R.font.outfit)
-
-        settingsRoot = findViewById(R.id.settingsRoot)
-        settingsStatusBarScrim = findViewById(R.id.settingsStatusBarScrim)
-        settingsTopBar = findViewById(R.id.settingsTopBar)
-        btnSettingsBack = findViewById(R.id.btnSettingsBack)
-        tvNavTitle = findViewById(R.id.tvNavTitle)
-        btnSettingsDone = findViewById(R.id.btnSettingsDone)
-        settingsScroll = findViewById(R.id.settingsScroll)
-        settingsContent = findViewById(R.id.settingsContent)
-        tvLargeTitle = findViewById(R.id.tvLargeTitle)
-        etSettingsSearch = findViewById(R.id.etSettingsSearch)
-        settingsListHost = findViewById(R.id.settingsListHost)
-        targetHost = settingsListHost
-
-        // Dedicated top scrim keeps Settings top bar, cutouts, and scrolled content clear of the status bar
-        ViewCompat.setOnApplyWindowInsetsListener(settingsRoot) { _, insets ->
-            val sys = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            val d = density()
-            settingsStatusBarScrim.layoutParams = settingsStatusBarScrim.layoutParams.apply {
-                height = sys.top
-            }
-            settingsTopBar.setPadding(
-                (12 * d).toInt() + sys.left,
-                (6 * d).toInt(),
-                (14 * d).toInt() + sys.right,
-                (6 * d).toInt()
-            )
-            settingsScroll.setPadding(sys.left, 0, sys.right, sys.bottom)
-            insets
-        }
-        ViewCompat.requestApplyInsets(settingsRoot)
-
-        val initialRoute = intent.getStringExtra(EXTRA_ROUTE)?.lowercase()?.ifBlank { "root" } ?: "root"
-        if (initialRoute != "root") {
-            routeStack.addLast("root")
-            detailRoute = initialRoute
-        }
-        currentRoute = initialRoute
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 WindowInfoTracker.getOrCreate(this@SettingsActivity)
                     .windowLayoutInfo(this@SettingsActivity)
                     .collect { info ->
-                        latestLayoutInfo = info
-                        render()
+                        layoutInfoState = info
                     }
             }
         }
 
-        btnSettingsBack.setOnClickListener { navigateBack() }
-        btnSettingsDone.setOnClickListener { finish() }
+        val initialRoute = intent.getStringExtra(EXTRA_ROUTE)?.lowercase()?.ifBlank { "root" } ?: "root"
 
-        etSettingsSearch.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                searchQuery = s?.toString()?.trim()?.lowercase() ?: ""
-                render()
-            }
-            override fun afterTextChanged(s: Editable?) {}
-        })
-
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                if (routeStack.isNotEmpty()) {
-                    navigateBack()
-                } else {
-                    finish()
-                }
-            }
-        })
-
-        render()
-    }
-
-    private fun density(): Float = resources.displayMetrics.density
-
-    private fun isLightTheme(): Boolean {
-        return when (storage.settings.themeMode.lowercase()) {
-            "light" -> true
-            "dark" -> false
-            else -> {
-                val mask = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
-                mask != Configuration.UI_MODE_NIGHT_YES
-            }
-        }
-    }
-
-    private fun iosPalette(pal: ThemePalette): Triple<Int, Int, Int> {
-        val light = pal.light
-        val baseCanvas = if (light) Color.parseColor("#F2F2F7") else Color.parseColor("#000000")
-        val canvas = if (storage.settings.accentTint) pal.bgPrimary else baseCanvas
-        val cardBg = if (light) Color.parseColor("#FFFFFF") else Color.parseColor("#1C1C1E")
-        val sep = if (light) Color.parseColor("#E5E5EA") else Color.parseColor("#38383A")
-        return Triple(canvas, cardBg, sep)
-    }
-
-    private fun palette(): ThemePalette = LynxionTheme.palette(isLightTheme(), storage.settings)
-
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
-        render()
-    }
-
-    private fun openLibraryActivity(cls: Class<*>) {
-        val opts = ActivityOptionsCompat.makeCustomAnimation(this, R.anim.page_enter_up, R.anim.page_bg_pause)
-        startActivity(Intent(this, cls), opts.toBundle())
-    }
-
-    private fun pushRoute(route: String) {
-        if (route == "bookmarks") {
-            openLibraryActivity(BookmarksActivity::class.java)
-            return
-        }
-        if (route == "downloads") {
-            openLibraryActivity(DownloadsActivity::class.java)
-            return
-        }
-        val dev = DeviceLayout.measure(this, latestLayoutInfo)
-        if (dev.isExpandedSplit) {
-            detailRoute = route
-            pendingTransitionDir = 1
-            render()
-            return
-        }
-        routeStack.addLast(currentRoute)
-        currentRoute = route
-        detailRoute = route
-        pendingTransitionDir = 1
-        searchQuery = ""
-        etSettingsSearch.setText("")
-        settingsScroll.scrollTo(0, 0)
-        render()
-    }
-
-    private fun navigateBack() {
-        if (routeStack.isNotEmpty()) {
-            currentRoute = routeStack.removeLast()
-            pendingTransitionDir = -1
-            settingsScroll.scrollTo(0, 0)
-            render()
-        } else {
-            finish()
+        setContent {
+            SettingsApp(initialRoute)
         }
     }
 
@@ -250,156 +115,25 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
+    private fun isLightTheme(): Boolean = when (storage.settings.themeMode.lowercase()) {
+        "light" -> true
+        "dark" -> false
+        else -> (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES
+    }
+
     private fun openUrlInBrowser(url: String) {
         val i = Intent(this, MainActivity::class.java).apply {
             action = Intent.ACTION_VIEW
             data = Uri.parse(url)
         }
-        val opts = ActivityOptionsCompat.makeCustomAnimation(
-            this,
-            R.anim.page_bg_resume,
-            R.anim.page_exit_down
-        )
+        val opts = ActivityOptionsCompat.makeCustomAnimation(this, R.anim.page_bg_resume, R.anim.page_exit_down)
         startActivity(i, opts.toBundle())
         finish()
     }
 
-    @Suppress("DEPRECATION")
-    private fun render() {
-        val pal = palette()
-        val (canvasBg, cardBg, sepCol) = iosPalette(pal)
-        val glass = storage.settings.liquidGlass
-        val d = density()
-        val dev = DeviceLayout.measure(this, latestLayoutInfo)
-
-        val sysTopColor = if (pal.light) Color.parseColor("#EEF2FA") else Color.parseColor("#0B0C10")
-        window.statusBarColor = if (glass) sysTopColor else canvasBg
-        window.navigationBarColor = if (glass) sysTopColor else canvasBg
-        WindowCompat.getInsetsController(window, settingsRoot).apply {
-            isAppearanceLightStatusBars = pal.light
-            isAppearanceLightNavigationBars = pal.light
-        }
-
-        settingsRoot.background = LiquidGlass.canvasBackgroundDrawable(pal, glass, canvasBg)
-        settingsStatusBarScrim.setBackgroundColor(Color.TRANSPARENT)
-        settingsTopBar.setBackgroundColor(Color.TRANSPARENT)
-        btnSettingsBack.setTextColor(pal.accentColor)
-        btnSettingsDone.setTextColor(pal.accentColor)
-        tvNavTitle.setTextColor(pal.textPrimary)
-        tvLargeTitle.setTextColor(pal.textPrimary)
-
-        etSettingsSearch.background = LiquidGlass.cardDrawable(pal, glass, 12f, d, elevated = true)
-        etSettingsSearch.setTextColor(pal.textPrimary)
-        etSettingsSearch.setHintTextColor(pal.textMuted)
-
-        settingsListHost.removeAllViews()
-
-        if (dev.isExpandedSplit) {
-            btnSettingsBack.visibility = View.GONE
-            tvLargeTitle.visibility = View.GONE
-            etSettingsSearch.visibility = View.VISIBLE
-            tvNavTitle.text = "Settings · ${routeTitle(detailRoute)}"
-            val hPad = (20 * d).toInt()
-            settingsContent.setPadding(hPad, 0, hPad, (24 * d).toInt())
-
-            val splitRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                )
-            }
-            val leftW = dev.hingeVerticalSplitPx?.let { (it - hPad).coerceAtLeast((260 * d).toInt()) } ?: (310 * d).toInt()
-            val leftCol = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(leftW, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
-                    marginEnd = (16 * d).toInt()
-                }
-            }
-            val rightCol = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-            }
-
-            targetHost = leftCol
-            if (searchQuery.isNotEmpty()) renderSearchResults(pal, cardBg, sepCol)
-            else renderRoot(pal, cardBg, sepCol)
-
-            targetHost = rightCol
-            renderRouteSection(detailRoute, pal, cardBg, sepCol)
-            targetHost = settingsListHost
-
-            splitRow.addView(leftCol)
-            splitRow.addView(rightCol)
-            settingsListHost.addView(splitRow)
-
-            if (pendingTransitionDir != 0) {
-                pendingTransitionDir = 0
-                rightCol.alpha = 0f
-                rightCol.translationX = 28f * d
-                rightCol.animate().alpha(1f).translationX(0f).setDuration(200L).setInterpolator(DecelerateInterpolator(2.0f)).start()
-            }
-            return
-        }
-
-        val sidePad = if (dev.isTabletOrUnfolded) maxOf((16 * d).toInt(), (dev.widthPx - (680 * d).toInt()) / 2) else (16 * d).toInt()
-        settingsContent.setPadding(sidePad, 0, sidePad, (36 * d).toInt())
-
-        val isRoot = currentRoute == "root"
-        btnSettingsBack.visibility = if (isRoot) View.GONE else View.VISIBLE
-        tvLargeTitle.visibility = if (isRoot) View.VISIBLE else View.GONE
-        etSettingsSearch.visibility = if (isRoot) View.VISIBLE else View.GONE
-        tvNavTitle.text = if (isRoot) "" else routeTitle(currentRoute)
-
-        targetHost = settingsListHost
-        if (isRoot && searchQuery.isNotEmpty()) {
-            renderSearchResults(pal, cardBg, sepCol)
-            return
-        }
-
-        renderRouteSection(currentRoute, pal, cardBg, sepCol)
-
-        val dir = pendingTransitionDir
-        pendingTransitionDir = 0
-        if (dir != 0) {
-            val offsetPx = 42f * d * dir
-            settingsListHost.animate().cancel()
-            settingsListHost.alpha = 0f
-            settingsListHost.translationX = offsetPx
-            settingsListHost.animate()
-                .alpha(1f)
-                .translationX(0f)
-                .setDuration(230L)
-                .setInterpolator(DecelerateInterpolator(2.0f))
-                .start()
-            tvNavTitle.animate().cancel()
-            tvNavTitle.alpha = 0f
-            tvNavTitle.animate().alpha(1f).setDuration(180L).start()
-        }
-    }
-
-    private fun renderRouteSection(route: String, pal: ThemePalette, cardBg: Int, sepCol: Int) {
-        when (route) {
-            "root" -> renderRoot(pal, cardBg, sepCol)
-            "appearance" -> renderAppearance(pal, cardBg, sepCol)
-            "search" -> renderSearchEngine(pal, cardBg, sepCol)
-            "performance" -> renderPerformance(pal, cardBg, sepCol)
-            "startup" -> renderStartup(pal, cardBg, sepCol)
-            "privacy" -> renderPrivacy(pal, cardBg, sepCol)
-            "shields" -> renderShields(pal, cardBg, sepCol)
-            "profiles" -> renderProfiles(pal, cardBg, sepCol)
-            "passwords" -> renderPasswords(pal, cardBg, sepCol)
-            "addresses" -> renderAddresses(pal, cardBg, sepCol)
-            "history" -> renderHistory(pal, cardBg, sepCol)
-            "languages" -> renderLanguages(pal, cardBg, sepCol)
-            "accessibility" -> renderAccessibility(pal, cardBg, sepCol)
-            "extensions" -> renderExtensions(pal, cardBg, sepCol)
-            "experiments" -> renderExperiments(pal, cardBg, sepCol)
-            "system" -> renderSystem(pal, cardBg, sepCol)
-            "reset" -> renderReset(pal, cardBg, sepCol)
-            "about" -> renderAbout(pal, cardBg, sepCol)
-            else -> renderAppearance(pal, cardBg, sepCol)
-        }
+    private fun openLibraryActivity(cls: Class<*>) {
+        val opts = ActivityOptionsCompat.makeCustomAnimation(this, R.anim.page_enter_up, R.anim.page_bg_pause)
+        startActivity(Intent(this, cls), opts.toBundle())
     }
 
     private fun routeTitle(r: String): String = when (r) {
@@ -412,9 +146,7 @@ class SettingsActivity : AppCompatActivity() {
         "profiles" -> "Profiles"
         "passwords" -> "Passwords"
         "addresses" -> "Addresses"
-        "bookmarks" -> "Bookmarks"
         "history" -> "History"
-        "downloads" -> "Downloads"
         "languages" -> "Languages"
         "accessibility" -> "Accessibility"
         "extensions" -> "Extensions"
@@ -425,146 +157,357 @@ class SettingsActivity : AppCompatActivity() {
         else -> "Settings"
     }
 
-    private fun renderRoot(pal: ThemePalette, cardBg: Int, sepCol: Int) {
-        val d = density()
-        val prof = storage.activeProfile()
-        val s = storage.settings
-
-        // 1. iOS Top Profile Hero Card
-        val heroCard = makeCard(cardBg, sepCol)
-        val heroRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding((16 * d).toInt(), (14 * d).toInt(), (14 * d).toInt(), (14 * d).toInt())
-            setOnClickListener { pushRoute("profiles") }
-        }
-        val avatar = TextView(this).apply {
-            text = prof.avatarInitial
-            textSize = 20f
-            typeface = outfitTypeface
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(try { Color.parseColor(prof.avatarColor) } catch (_: Exception) { pal.accentColor })
-            }
-            layoutParams = LinearLayout.LayoutParams((48 * d).toInt(), (48 * d).toInt())
-        }
-        val metaCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = (14 * d).toInt()
-            }
-        }
-        metaCol.addView(TextView(this).apply {
-            text = prof.name
-            textSize = 18f
-            typeface = outfitTypeface
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(pal.textPrimary)
-        })
-        metaCol.addView(TextView(this).apply {
-            text = "Lynxion v${LynxionTheme.VERSION} · ${LynxionTheme.STAGE_LABEL} Profile"
-            textSize = 13f
-            typeface = outfitTypeface
-            setTextColor(pal.textMuted)
-        })
-        heroRow.addView(avatar)
-        heroRow.addView(metaCol)
-        heroRow.addView(chevronView(pal))
-        heroCard.addView(heroRow)
-        targetHost.addView(heroCard)
-
-        // 2. General & Behavior (desktop sidebar parity with icons, no icon background)
-        addSectionLabel("APPEARANCE & BEHAVIOR", pal)
-        val genCard = makeCard(cardBg, sepCol)
-        addNavRow(genCard, "Appearance & Behavior", null, themeLabel(s.themeMode), pal, sepCol, isLast = false, iconRes = R.drawable.ic_set_appearance) {
-            pushRoute("appearance")
-        }
-        addNavRow(genCard, "Search Engine", null, s.searchEngine, pal, sepCol, isLast = false, iconRes = R.drawable.ic_set_search) {
-            pushRoute("search")
-        }
-        addNavRow(genCard, "Performance", null, if (s.backgroundTabThrottling) "Balanced" else "Max", pal, sepCol, isLast = false, iconRes = R.drawable.ic_set_performance) {
-            pushRoute("performance")
-        }
-        addNavRow(genCard, "On Startup", null, if (s.restoreSessionOnStartup) "Restore Tabs" else "New Tab", pal, sepCol, isLast = false, iconRes = R.drawable.ic_set_startup) {
-            pushRoute("startup")
-        }
-        addToggleRow(genCard, "Auto-Minimize Bottom Bar", "Collapse to sleek URL bar while scrolling", s.compactDockOnScroll, pal, sepCol, isLast = true) {
-            storage.settings.compactDockOnScroll = it
-            storage.saveSettings()
-        }
-        targetHost.addView(genCard)
-
-        // 3. Privacy, Shields & Vaults
-        addSectionLabel("PRIVACY & VAULTS", pal)
-        val privCard = makeCard(cardBg, sepCol)
-        addNavRow(privCard, "Privacy & Security", null, if (s.saveCookiesAndData) "Balanced" else "Strict", pal, sepCol, isLast = false, iconRes = R.drawable.ic_set_privacy) {
-            pushRoute("privacy")
-        }
-        addNavRow(privCard, "Shields & Adblock", null, if (s.adblockEnabled) "${storage.blockedAdsTotal} Blocked" else "Paused", pal, sepCol, isLast = false, iconRes = R.drawable.ic_set_shields) {
-            pushRoute("shields")
-        }
-        addNavRow(privCard, "Passwords", null, "${storage.passwords.size}", pal, sepCol, isLast = false, iconRes = R.drawable.ic_set_passwords) {
-            pushRoute("passwords")
-        }
-        addNavRow(privCard, "Addresses", null, "${storage.addresses.size}", pal, sepCol, isLast = true, iconRes = R.drawable.ic_set_addresses) {
-            pushRoute("addresses")
-        }
-        targetHost.addView(privCard)
-
-        // 4. Content, Data & Accessibility
-        addSectionLabel("CONTENT & DATA", pal)
-        val dataCard = makeCard(cardBg, sepCol)
-        addNavRow(dataCard, "Bookmarks", null, "${storage.bookmarks.size}", pal, sepCol, isLast = false, iconRes = R.drawable.ic_set_bookmarks) {
-            pushRoute("bookmarks")
-        }
-        addNavRow(dataCard, "History", null, "${storage.history.size}", pal, sepCol, isLast = false, iconRes = R.drawable.ic_set_history) {
-            pushRoute("history")
-        }
-        addNavRow(dataCard, "Downloads", null, "${storage.downloads.size}", pal, sepCol, isLast = false, iconRes = R.drawable.ic_set_downloads) {
-            pushRoute("downloads")
-        }
-        addNavRow(dataCard, "Languages", null, s.preferredLanguage, pal, sepCol, isLast = false, iconRes = R.drawable.ic_set_languages) {
-            pushRoute("languages")
-        }
-        addNavRow(dataCard, "Accessibility", null, "${(s.defaultPageZoom * 100).toInt()}%", pal, sepCol, isLast = !s.extensionsEnabled, iconRes = R.drawable.ic_set_accessibility) {
-            pushRoute("accessibility")
-        }
-        if (s.extensionsEnabled) {
-            addNavRow(dataCard, "Extensions", null, "Active", pal, sepCol, isLast = true, iconRes = R.drawable.ic_set_extensions) {
-                pushRoute("extensions")
-            }
-        }
-        targetHost.addView(dataCard)
-
-        // 5. System, Reset & About
-        addSectionLabel("SYSTEM", pal)
-        val sysCard = makeCard(cardBg, sepCol)
-        addNavRow(sysCard, "Experiments", null, "${s.tabGridColumns}-Col Grid", pal, sepCol, isLast = false, iconRes = R.drawable.ic_set_experiments) {
-            pushRoute("experiments")
-        }
-        addNavRow(sysCard, "System", null, "Gecko", pal, sepCol, isLast = false, iconRes = R.drawable.ic_set_system) {
-            pushRoute("system")
-        }
-        addNavRow(sysCard, "Reset Settings", null, "", pal, sepCol, isLast = false, iconRes = R.drawable.ic_set_reset) {
-            pushRoute("reset")
-        }
-        addNavRow(sysCard, "About Nebulynx Lynxion", null, "v${LynxionTheme.VERSION}", pal, sepCol, isLast = true, iconRes = R.drawable.ic_set_about) {
-            pushRoute("about")
-        }
-        targetHost.addView(sysCard)
+    private fun themeLabel(m: String): String = when (m.lowercase()) {
+        "dark" -> "Dark"
+        "light" -> "Light"
+        else -> "System"
     }
 
-    private fun renderSearchResults(pal: ThemePalette, cardBg: Int, sepCol: Int) {
-        addSectionLabel("RESULTS", pal)
-        val card = makeCard(cardBg, sepCol)
+    @Composable
+    private fun SettingsApp(initialRoute: String) {
+        var rev by remember { mutableIntStateOf(0) }
+        var currentRoute by remember { mutableStateOf(initialRoute) }
+        var detailRoute by remember { mutableStateOf(if (initialRoute != "root") initialRoute else "appearance") }
+        var navDir by remember { mutableIntStateOf(1) }
+        val routeStack = remember { mutableStateListOf<String>().apply { if (initialRoute != "root") add("root") } }
+        var searchQuery by remember { mutableStateOf("") }
+        var updateStatusText by remember { mutableStateOf("Check") }
+
+        val config = LocalConfiguration.current
+        val dev = remember(config, layoutInfoState) { DeviceLayout.measure(this, layoutInfoState) }
+
+        val triggerTick = rev
+        val pal = LynxionTheme.palette(isLightTheme(), storage.settings)
+        val glass = storage.settings.liquidGlass
+        val accent = Color(pal.accentColor)
+        val textPrimary = Color(pal.textPrimary)
+        val backdrop = rememberLayerBackdrop()
+
+        LaunchedEffect(pal.light, triggerTick) {
+            WindowCompat.getInsetsController(window, window.decorView).apply {
+                isAppearanceLightStatusBars = pal.light
+                isAppearanceLightNavigationBars = pal.light
+            }
+        }
+
+        fun navigateTo(route: String) {
+            if (route == "bookmarks") {
+                openLibraryActivity(BookmarksActivity::class.java)
+                return
+            }
+            if (route == "downloads") {
+                openLibraryActivity(DownloadsActivity::class.java)
+                return
+            }
+            if (dev.isExpandedSplit) {
+                navDir = 1
+                detailRoute = route
+            } else {
+                routeStack.add(currentRoute)
+                navDir = 1
+                currentRoute = route
+                detailRoute = route
+                searchQuery = ""
+            }
+        }
+
+        fun navigateBack() {
+            if (!dev.isExpandedSplit && routeStack.isNotEmpty()) {
+                navDir = -1
+                currentRoute = routeStack.removeAt(routeStack.lastIndex)
+            } else {
+                finish()
+            }
+        }
+
+        BackHandler { navigateBack() }
+
+        LynxionAmbientBackdropCanvas(
+            backdrop = backdrop,
+            palette = pal,
+            liquidGlass = glass,
+            accentTint = storage.settings.accentTint
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .displayCutoutPadding()
+                    .navigationBarsPadding()
+                    .imePadding()
+            ) {
+                // Top Bar strictly below Status Bar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (!dev.isExpandedSplit && currentRoute != "root") {
+                        LynxionLiquidPillButton(
+                            onClick = { navigateBack() },
+                            backdrop = backdrop,
+                            liquidGlass = glass,
+                            palette = pal
+                        ) {
+                            Text("‹ Settings", color = accent, fontFamily = LynxionFont, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Text(
+                        text = if (dev.isExpandedSplit) "Settings · ${routeTitle(detailRoute)}"
+                        else if (currentRoute == "root") ""
+                        else routeTitle(currentRoute),
+                        color = textPrimary,
+                        fontFamily = LynxionFont,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 10.dp)
+                    )
+                    LynxionLiquidPillButton(
+                        onClick = { finish() },
+                        backdrop = backdrop,
+                        liquidGlass = glass,
+                        palette = pal
+                    ) {
+                        Text("Done", color = accent, fontFamily = LynxionFont, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                if (dev.isExpandedSplit) {
+                    // Foldable Unfolded / Tablet / Android Laptop Two-Pane Master-Detail Split View
+                    val hingeWidthDp = dev.hingeVerticalSplitPx?.let { (it / resources.displayMetrics.density).dp }
+                    val leftPaneWidth = hingeWidthDp?.coerceAtLeast(270.dp) ?: 316.dp
+
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .width(leftPaneWidth)
+                                .fillMaxHeight()
+                                .verticalScroll(rememberScrollState())
+                                .padding(bottom = 28.dp)
+                        ) {
+                            LynxionSearchField(
+                                query = searchQuery,
+                                onQueryChange = { searchQuery = it },
+                                hint = "Search Settings",
+                                backdrop = backdrop,
+                                liquidGlass = glass,
+                                palette = pal,
+                                modifier = Modifier.padding(bottom = 10.dp)
+                            )
+                            val q = searchQuery.trim().lowercase()
+                            if (q.isNotEmpty()) {
+                                SearchResultsList(q, backdrop, glass, pal, detailRoute, onPick = { navigateTo(it) })
+                            } else {
+                                RootSidebarContent(
+                                    backdrop = backdrop,
+                                    liquidGlass = glass,
+                                    pal = pal,
+                                    selectedRoute = detailRoute,
+                                    isSplit = true,
+                                    onSelect = { navigateTo(it) },
+                                    onMutate = { rev++ }
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.width(16.dp))
+
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                            contentAlignment = Alignment.TopCenter
+                        ) {
+                            AnimatedContent(
+                                targetState = detailRoute,
+                                transitionSpec = { (fadeIn() + slideInHorizontally { it / 16 }) togetherWith (fadeOut() + slideOutHorizontally { -it / 24 }) },
+                                label = "splitDetail"
+                            ) { r ->
+                                Column(
+                                    modifier = Modifier
+                                        .widthIn(max = 680.dp)
+                                        .fillMaxWidth()
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(bottom = 32.dp)
+                                ) {
+                                    DetailRouteContent(r, backdrop, glass, pal, updateStatusText, onUpdateStatus = { updateStatusText = it }, onNavigate = { navigateTo(it) }, onMutate = { rev++ })
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    // Phone Single-Column Drill-Down with iOS Horizontal Slide Animation
+                    AnimatedContent(
+                        targetState = currentRoute,
+                        transitionSpec = {
+                            if (navDir >= 0) {
+                                (slideInHorizontally { it / 3 } + fadeIn()) togetherWith (slideOutHorizontally { -it / 4 } + fadeOut())
+                            } else {
+                                (slideInHorizontally { -it / 3 } + fadeIn()) togetherWith (slideOutHorizontally { it / 3 } + fadeOut())
+                            }
+                        },
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        label = "phoneSettingsNav"
+                    ) { route ->
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.TopCenter
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .then(if (dev.isTabletOrUnfolded) Modifier.widthIn(max = 680.dp) else Modifier.fillMaxWidth())
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(horizontal = 16.dp)
+                                    .padding(bottom = 36.dp)
+                            ) {
+                                if (route == "root") {
+                                    Text(
+                                        text = "Settings",
+                                        color = textPrimary,
+                                        fontFamily = LynxionFont,
+                                        fontSize = 32.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(top = 2.dp, bottom = 12.dp)
+                                    )
+                                    LynxionSearchField(
+                                        query = searchQuery,
+                                        onQueryChange = { searchQuery = it },
+                                        hint = "Search Settings",
+                                        backdrop = backdrop,
+                                        liquidGlass = glass,
+                                        palette = pal,
+                                        modifier = Modifier.padding(bottom = 8.dp)
+                                    )
+                                    val q = searchQuery.trim().lowercase()
+                                    if (q.isNotEmpty()) {
+                                        SearchResultsList(q, backdrop, glass, pal, null, onPick = { navigateTo(it) })
+                                    } else {
+                                        RootSidebarContent(
+                                            backdrop = backdrop,
+                                            liquidGlass = glass,
+                                            pal = pal,
+                                            selectedRoute = null,
+                                            isSplit = false,
+                                            onSelect = { navigateTo(it) },
+                                            onMutate = { rev++ }
+                                        )
+                                    }
+                                } else {
+                                    DetailRouteContent(route, backdrop, glass, pal, updateStatusText, onUpdateStatus = { updateStatusText = it }, onNavigate = { navigateTo(it) }, onMutate = { rev++ })
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun RootSidebarContent(
+        backdrop: Backdrop,
+        liquidGlass: Boolean,
+        pal: ThemePalette,
+        selectedRoute: String?,
+        isSplit: Boolean,
+        onSelect: (String) -> Unit,
+        onMutate: () -> Unit
+    ) {
+        val prof = storage.activeProfile()
+        val s = storage.settings
+        val avatarColor = try { Color(android.graphics.Color.parseColor(prof.avatarColor)) } catch (_: Exception) { Color(pal.accentColor) }
+
+        // Profile Hero Card
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp)
+                .lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)
+                .clickable { onSelect("profiles") }
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(avatarColor),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(prof.avatarInitial, color = Color.White, fontFamily = LynxionFont, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(prof.name, color = Color(pal.textPrimary), fontFamily = LynxionFont, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("Lynxion v${LynxionTheme.VERSION} · ${LynxionTheme.STAGE_LABEL}", color = Color(pal.textMuted), fontFamily = LynxionFont, fontSize = 12.5.sp)
+            }
+            Text("›", color = Color(pal.textMuted), fontSize = 20.sp)
+        }
+
+        LynxionSectionLabel("APPEARANCE & BEHAVIOR", pal)
+        Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+            LynxionSettingsNavRow("Appearance & Behavior", null, themeLabel(s.themeMode), R.drawable.ic_set_appearance, pal, isSplit && selectedRoute == "appearance", true, { onSelect("appearance") })
+            LynxionSettingsNavRow("Search Engine", null, s.searchEngine, R.drawable.ic_set_search, pal, isSplit && selectedRoute == "search", true, { onSelect("search") })
+            LynxionSettingsNavRow("Performance", null, if (s.liquidGlass) "Liquid Glass" else "Balanced", R.drawable.ic_set_performance, pal, isSplit && selectedRoute == "performance", true, { onSelect("performance") })
+            LynxionSettingsNavRow("On Startup", null, if (s.restoreSessionOnStartup) "Restore Tabs" else "New Tab", R.drawable.ic_set_startup, pal, isSplit && selectedRoute == "startup", true, { onSelect("startup") })
+            LynxionSettingsToggleRow("Auto-Minimize Bottom Bar", "Collapse to sleek URL bar while scrolling", s.compactDockOnScroll, {
+                storage.settings.compactDockOnScroll = it
+                storage.saveSettings()
+                onMutate()
+            }, backdrop, liquidGlass, pal, showDivider = false)
+        }
+
+        LynxionSectionLabel("PRIVACY & VAULTS", pal)
+        Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+            LynxionSettingsNavRow("Privacy & Security", null, if (s.saveCookiesAndData) "Balanced" else "Strict", R.drawable.ic_set_privacy, pal, isSplit && selectedRoute == "privacy", true, { onSelect("privacy") })
+            LynxionSettingsNavRow("Shields & Adblock", null, if (s.adblockEnabled) "${storage.blockedAdsTotal} Blocked" else "Paused", R.drawable.ic_set_shields, pal, isSplit && selectedRoute == "shields", true, { onSelect("shields") })
+            LynxionSettingsNavRow("Passwords", null, "${storage.passwords.size}", R.drawable.ic_set_passwords, pal, isSplit && selectedRoute == "passwords", true, { onSelect("passwords") })
+            LynxionSettingsNavRow("Addresses", null, "${storage.addresses.size}", R.drawable.ic_set_addresses, pal, isSplit && selectedRoute == "addresses", false, { onSelect("addresses") })
+        }
+
+        LynxionSectionLabel("CONTENT & DATA", pal)
+        Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+            LynxionSettingsNavRow("Bookmarks", null, "${storage.bookmarks.size}", R.drawable.ic_set_bookmarks, pal, false, true, { onSelect("bookmarks") })
+            LynxionSettingsNavRow("History", null, "${storage.history.size}", R.drawable.ic_set_history, pal, isSplit && selectedRoute == "history", true, { onSelect("history") })
+            LynxionSettingsNavRow("Downloads", null, "${storage.downloads.size}", R.drawable.ic_set_downloads, pal, false, true, { onSelect("downloads") })
+            LynxionSettingsNavRow("Languages", null, s.preferredLanguage, R.drawable.ic_set_languages, pal, isSplit && selectedRoute == "languages", true, { onSelect("languages") })
+            LynxionSettingsNavRow("Accessibility", null, "${(s.defaultPageZoom * 100).toInt()}%", R.drawable.ic_set_accessibility, pal, isSplit && selectedRoute == "accessibility", s.extensionsEnabled, { onSelect("accessibility") })
+            if (s.extensionsEnabled) {
+                LynxionSettingsNavRow("Extensions", null, "Active", R.drawable.ic_set_extensions, pal, isSplit && selectedRoute == "extensions", false, { onSelect("extensions") })
+            }
+        }
+
+        LynxionSectionLabel("SYSTEM", pal)
+        Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+            LynxionSettingsNavRow("Experiments", null, "${s.tabGridColumns}-Col Grid", R.drawable.ic_set_experiments, pal, isSplit && selectedRoute == "experiments", true, { onSelect("experiments") })
+            LynxionSettingsNavRow("System", null, "Gecko", R.drawable.ic_set_system, pal, isSplit && selectedRoute == "system", true, { onSelect("system") })
+            LynxionSettingsNavRow("Reset Settings", null, "", R.drawable.ic_set_reset, pal, isSplit && selectedRoute == "reset", true, { onSelect("reset") })
+            LynxionSettingsNavRow("About Nebulynx Lynxion", null, "v${LynxionTheme.VERSION}", R.drawable.ic_set_about, pal, isSplit && selectedRoute == "about", false, { onSelect("about") })
+        }
+    }
+
+    @Composable
+    private fun SearchResultsList(
+        query: String,
+        backdrop: Backdrop,
+        liquidGlass: Boolean,
+        pal: ThemePalette,
+        selectedRoute: String?,
+        onPick: (String) -> Unit
+    ) {
         val all = mutableListOf(
             SettingsSearchEntry("Appearance & Behavior", "Theme, Accent Color, Home Button, Zoom", "appearance", R.drawable.ic_set_appearance),
             SettingsSearchEntry("Search Engine", storage.settings.searchEngine, "search", R.drawable.ic_set_search),
-            SettingsSearchEntry("Performance", "Background Tab Throttling, DNS Prefetch, Smooth Scroll", "performance", R.drawable.ic_set_performance),
-            SettingsSearchEntry("On Startup", "Restore previous session tabs or open New Tab", "startup", R.drawable.ic_set_startup),
+            SettingsSearchEntry("Performance", "Liquid Glass UI, Background Tabs, DNS Prefetch", "performance", R.drawable.ic_set_performance),
+            SettingsSearchEntry("On Startup", "Restore previous session tabs or New Tab", "startup", R.drawable.ic_set_startup),
             SettingsSearchEntry("Privacy & Security", "Cookies, HTTPS-Only, WebRTC, Fingerprinting, Clear Data", "privacy", R.drawable.ic_set_privacy),
             SettingsSearchEntry("Shields & Adblock", "uBlock / Brave / Opera Blocker, Filters, Paused Sites", "shields", R.drawable.ic_set_shields),
             SettingsSearchEntry("Profiles", storage.activeProfile().name, "profiles", R.drawable.ic_set_profiles),
@@ -583,771 +526,410 @@ class SettingsActivity : AppCompatActivity() {
         if (storage.settings.extensionsEnabled) {
             all.add(SettingsSearchEntry("Extensions", "Built-in Lynxion Shields Engine", "extensions", R.drawable.ic_set_extensions))
         }
-        val entries = all.filter {
-            it.title.lowercase().contains(searchQuery) || it.subtitle.lowercase().contains(searchQuery)
-        }
+        val filtered = all.filter { it.title.lowercase().contains(query) || it.subtitle.lowercase().contains(query) }
 
-        if (entries.isEmpty()) {
-            val empty = TextView(this).apply {
-                text = "No matching settings"
-                textSize = 14.5f
-                typeface = outfitTypeface
-                setTextColor(pal.textMuted)
-                setPadding((16 * density()).toInt(), (16 * density()).toInt(), (16 * density()).toInt(), (16 * density()).toInt())
-            }
-            card.addView(empty)
-        } else {
-            entries.forEachIndexed { idx, e ->
-                addNavRow(card, e.title, e.subtitle, e.badge, pal, sepCol, isLast = idx == entries.lastIndex, iconRes = e.iconRes) {
-                    pushRoute(e.route)
+        LynxionSectionLabel("RESULTS", pal)
+        Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+            if (filtered.isEmpty()) {
+                Text("No matching settings", color = Color(pal.textMuted), fontFamily = LynxionFont, fontSize = 14.5.sp, modifier = Modifier.padding(16.dp))
+            } else {
+                filtered.forEachIndexed { idx, e ->
+                    LynxionSettingsNavRow(
+                        title = e.title,
+                        subtitle = e.subtitle,
+                        valueLabel = e.badge,
+                        iconRes = e.iconRes,
+                        palette = pal,
+                        isSelectedSplit = selectedRoute == e.route,
+                        showDivider = idx != filtered.lastIndex,
+                        onClick = { onPick(e.route) }
+                    )
                 }
             }
         }
-        targetHost.addView(card)
     }
 
-    private fun renderAppearance(pal: ThemePalette, cardBg: Int, sepCol: Int) {
-        addSectionLabel("THEME", pal)
-        val themeCard = makeCard(cardBg, sepCol)
-        val modes = listOf("system" to "System", "dark" to "Dark", "light" to "Light")
-        modes.forEachIndexed { i, (k, label) ->
-            addChoiceRow(themeCard, label, storage.settings.themeMode == k, pal, sepCol, i == modes.lastIndex) {
-                storage.settings.themeMode = k
-                storage.saveSettings()
-                render()
-            }
+    @Composable
+    private fun DetailRouteContent(
+        route: String,
+        backdrop: Backdrop,
+        liquidGlass: Boolean,
+        pal: ThemePalette,
+        updateStatusText: String,
+        onUpdateStatus: (String) -> Unit,
+        onNavigate: (String) -> Unit,
+        onMutate: () -> Unit
+    ) {
+        val s = storage.settings
+        fun saveToggle(block: () -> Unit) {
+            block()
+            storage.saveSettings()
+            onMutate()
         }
-        targetHost.addView(themeCard)
 
-        addSectionLabel("ACCENT COLOR", pal)
-        val accCard = makeCard(cardBg, sepCol)
-        val accents = listOf(
-            "blue" to "Blue",
-            "purple" to "Purple",
-            "pink" to "Pink",
-            "red" to "Red",
-            "orange" to "Orange",
-            "yellow" to "Yellow",
-            "green" to "Green",
-            "graphite" to "Graphite"
-        )
-        accents.forEachIndexed { i, (k, label) ->
-            val currentAcc = when (storage.settings.accentColor.lowercase()) {
-                "violet" -> "purple"
-                "emerald" -> "green"
-                "amber" -> "orange"
-                "rose" -> "pink"
-                else -> storage.settings.accentColor.lowercase()
-            }
-            val (dotColor, _) = LynxionTheme.resolveAccent(k)
-            addChoiceRow(accCard, label, currentAcc == k, pal, sepCol, i == accents.lastIndex, swatchColor = dotColor) {
-                storage.settings.accentColor = k
-                storage.saveSettings()
-                render()
-            }
-        }
-        targetHost.addView(accCard)
-
-        addSectionLabel("TOOLBAR & TABS", pal)
-        val navCard = makeCard(cardBg, sepCol)
-        addToggleRow(navCard, "Accent Tint Chrome", "Tint browser & settings surfaces with accent color", storage.settings.accentTint, pal, sepCol, isLast = false) {
-            storage.settings.accentTint = it
-            storage.saveSettings()
-            render()
-        }
-        addToggleRow(navCard, "Show Home Button in Bottom Bar", "Display a Home icon inside the bottom URL pill", storage.settings.showHomeButton, pal, sepCol, isLast = false) {
-            storage.settings.showHomeButton = it
-            storage.saveSettings()
-        }
-        addToggleRow(navCard, "Auto-Minimize Bottom Dock", "Collapse URL bar smoothly when scrolling web pages", storage.settings.compactDockOnScroll, pal, sepCol, isLast = false) {
-            storage.settings.compactDockOnScroll = it
-            storage.saveSettings()
-        }
-        addToggleRow(navCard, "Show New Tab Shortcuts", "Display quick shortcut tiles on lynxion://newtab", storage.settings.showNtpShortcuts, pal, sepCol, isLast = true) {
-            storage.settings.showNtpShortcuts = it
-            storage.saveSettings()
-        }
-        targetHost.addView(navCard)
-
-        addSectionLabel("PAGE RENDERING & TYPOGRAPHY", pal)
-        val pageCard = makeCard(cardBg, sepCol)
-        addToggleRow(pageCard, "Load Images Automatically", "Load photos and media automatically on web pages", storage.settings.loadsImages, pal, sepCol, isLast = false) {
-            storage.settings.loadsImages = it
-            storage.saveSettings()
-        }
-        addToggleRow(pageCard, "Smooth Scrolling", "Enable smooth inertial scrolling in GeckoView", storage.settings.smoothScrolling, pal, sepCol, isLast = true) {
-            storage.settings.smoothScrolling = it
-            storage.saveSettings()
-        }
-        targetHost.addView(pageCard)
-
-        addSectionLabel("DEFAULT PAGE ZOOM", pal)
-        val zoomCard = makeCard(cardBg, sepCol)
-        val zooms = listOf(0.9 to "90%", 1.0 to "100% (Default)", 1.1 to "110%", 1.25 to "125%", 1.5 to "150%")
-        zooms.forEachIndexed { i, (z, label) ->
-            val selected = kotlin.math.abs(storage.settings.defaultPageZoom - z) < 0.04
-            addChoiceRow(zoomCard, label, selected, pal, sepCol, i == zooms.lastIndex) {
-                storage.settings.defaultPageZoom = z
-                storage.saveSettings()
-                render()
-            }
-        }
-        targetHost.addView(zoomCard)
-    }
-
-    private fun renderSearchEngine(pal: ThemePalette, cardBg: Int, sepCol: Int) {
-        addSectionLabel("DEFAULT SEARCH ENGINE", pal)
-        val card = makeCard(cardBg, sepCol)
-        val engines = listOf("DuckDuckGo", "Brave", "Startpage", "Google", "Bing", "Kagi")
-        engines.forEachIndexed { i, eng ->
-            addChoiceRow(card, eng, storage.settings.searchEngine == eng, pal, sepCol, i == engines.lastIndex) {
-                storage.settings.searchEngine = eng
-                storage.saveSettings()
-                render()
-            }
-        }
-        targetHost.addView(card)
-    }
-
-    private fun renderPerformance(pal: ThemePalette, cardBg: Int, sepCol: Int) {
-        addSectionLabel("VISUAL EFFECTS", pal)
-        val gfxCard = makeCard(cardBg, sepCol)
-        addToggleRow(
-            gfxCard,
-            "Liquid Glass UI",
-            "Translucent frosted Liquid Glass across the whole browser, popups & Settings",
-            storage.settings.liquidGlass,
-            pal, sepCol, true
-        ) {
-            storage.settings.liquidGlass = it
-            storage.saveSettings()
-            render()
-        }
-        targetHost.addView(gfxCard)
-
-        addSectionLabel("MEMORY & SPEED", pal)
-        val card = makeCard(cardBg, sepCol)
-        addToggleRow(card, "Throttle Inactive Background Tabs", "Reduce background CPU/timer activity on non-visible tabs", storage.settings.backgroundTabThrottling, pal, sepCol, false) {
-            storage.settings.backgroundTabThrottling = it
-            storage.saveSettings()
-        }
-        addToggleRow(card, "Preload Pages & Speculative DNS", "Pre-resolve links in background (lower privacy)", storage.settings.dnsPrefetch, pal, sepCol, false) {
-            storage.settings.dnsPrefetch = it
-            storage.saveSettings()
-        }
-        addToggleRow(card, "Smooth Scrolling", "Enable smooth animated scroll physics across tabs", storage.settings.smoothScrolling, pal, sepCol, true) {
-            storage.settings.smoothScrolling = it
-            storage.saveSettings()
-        }
-        targetHost.addView(card)
-    }
-
-    private fun renderStartup(pal: ThemePalette, cardBg: Int, sepCol: Int) {
-        addSectionLabel("STARTUP BEHAVIOR", pal)
-        val card = makeCard(cardBg, sepCol)
-        addChoiceRow(card, "Open the New Tab page", !storage.settings.restoreSessionOnStartup, pal, sepCol, false) {
-            storage.settings.restoreSessionOnStartup = false
-            storage.saveSettings()
-            render()
-        }
-        addChoiceRow(card, "Continue where you left off", storage.settings.restoreSessionOnStartup, pal, sepCol, true) {
-            storage.settings.restoreSessionOnStartup = true
-            storage.saveSettings()
-            render()
-        }
-        targetHost.addView(card)
-    }
-
-    private fun renderPrivacy(pal: ThemePalette, cardBg: Int, sepCol: Int) {
-        addSectionLabel("DATA & COOKIES", pal)
-        val c1 = makeCard(cardBg, sepCol)
-        addToggleRow(c1, "Save Cookies & Site Data", "Keep sessions logged in by default", storage.settings.saveCookiesAndData, pal, sepCol, false) {
-            storage.settings.saveCookiesAndData = it
-            storage.saveSettings()
-        }
-        addToggleRow(c1, "Clear History & Caches on Exit", "Scrub history & caches when closing Lynxion", storage.settings.clearOnExit, pal, sepCol, true) {
-            storage.settings.clearOnExit = it
-            storage.saveSettings()
-        }
-        targetHost.addView(c1)
-
-        addSectionLabel("COOKIE POLICY", pal)
-        val cPol = makeCard(cardBg, sepCol)
-        val policies = listOf(
-            "block_third_party" to "Block Third-Party Cookies",
-            "allow_all" to "Allow All Cookies",
-            "block_all" to "Block All Cookies"
-        )
-        policies.forEachIndexed { i, (k, label) ->
-            addChoiceRow(cPol, label, storage.settings.cookiePolicy == k, pal, sepCol, i == policies.lastIndex) {
-                storage.settings.cookiePolicy = k
-                storage.saveSettings()
-                render()
-            }
-        }
-        targetHost.addView(cPol)
-
-        addSectionLabel("NETWORK & TRACKING PROTECTION", pal)
-        val c2 = makeCard(cardBg, sepCol)
-        addToggleRow(c2, "HTTPS-Only Mode", "Upgrade HTTP requests to HTTPS automatically", storage.settings.httpsOnlyMode, pal, sepCol, false) {
-            storage.settings.httpsOnlyMode = it
-            storage.saveSettings()
-        }
-        addToggleRow(c2, "Strip Tracking Parameters", "Remove fbclid, gclid, utm_* parameters", storage.settings.stripTrackingParams, pal, sepCol, false) {
-            storage.settings.stripTrackingParams = it
-            storage.saveSettings()
-        }
-        addToggleRow(c2, "Strict Referrer Trimming", "Limit cross-origin Referer header leakage", storage.settings.referrerTrimming, pal, sepCol, false) {
-            storage.settings.referrerTrimming = it
-            storage.saveSettings()
-        }
-        addToggleRow(c2, "Block Ping & Beacons", "Drop navigator.sendBeacon & <a ping> telemetry", storage.settings.blockPingAndBeacon, pal, sepCol, false) {
-            storage.settings.blockPingAndBeacon = it
-            storage.saveSettings()
-        }
-        addToggleRow(c2, "Send Global Privacy Control & DNT", "Advertise GPC = true and DNT = 1", storage.settings.doNotTrack, pal, sepCol, true) {
-            storage.settings.doNotTrack = it
-            storage.saveSettings()
-        }
-        targetHost.addView(c2)
-
-        addSectionLabel("FINGERPRINTING & SENSOR HARDENING", pal)
-        val c3 = makeCard(cardBg, sepCol)
-        addToggleRow(c3, "Resist Fingerprinting", "Mask hardwareConcurrency, DNT & GPC", storage.settings.resistFingerprinting, pal, sepCol, false) {
-            storage.settings.resistFingerprinting = it
-            storage.saveSettings()
-        }
-        addToggleRow(c3, "Prevent WebRTC IP Leaks", "Harden RTCPeerConnection against local IP exposure", storage.settings.blockWebRtcLeak, pal, sepCol, false) {
-            storage.settings.blockWebRtcLeak = it
-            storage.saveSettings()
-        }
-        addToggleRow(c3, "Spoof Timezone to UTC", "Report UTC timezone offset and Intl timeZone = UTC", storage.settings.spoofTimezoneUtc, pal, sepCol, false) {
-            storage.settings.spoofTimezoneUtc = it
-            storage.saveSettings()
-        }
-        addToggleRow(c3, "Block Battery & Motion Sensors", "Disable Battery Status, Gamepads & orientation probes", storage.settings.blockBatteryAndSensors, pal, sepCol, false) {
-            storage.settings.blockBatteryAndSensors = it
-            storage.saveSettings()
-        }
-        addToggleRow(c3, "Enable JavaScript", "Allow websites to run scripts (disable for strict mode)", storage.settings.javascriptEnabled, pal, sepCol, true) {
-            storage.settings.javascriptEnabled = it
-            storage.saveSettings()
-        }
-        targetHost.addView(c3)
-
-        addSectionLabel("ENCRYPTED VAULT TOGGLES", pal)
-        val c4 = makeCard(cardBg, sepCol)
-        addToggleRow(c4, "Save Passwords (Keystore AES-GCM)", "Encrypt logins locally", storage.settings.savePasswords, pal, sepCol, false) {
-            storage.settings.savePasswords = it
-            storage.saveSettings()
-        }
-        addToggleRow(c4, "Save Addresses (Keystore AES-GCM)", "Encrypt contact addresses locally", storage.settings.saveAddresses, pal, sepCol, true) {
-            storage.settings.saveAddresses = it
-            storage.saveSettings()
-        }
-        targetHost.addView(c4)
-
-        addSectionLabel("CLEAR BROWSING DATA", pal)
-        val c5 = makeCard(cardBg, sepCol)
-        addNavRow(c5, "Clear Browsing History", null, "${storage.history.size}", pal, sepCol, false, R.drawable.ic_set_history) {
-            storage.clearHistory()
-            Toast.makeText(this, "History cleared", Toast.LENGTH_SHORT).show()
-            render()
-        }
-        addNavRow(c5, "Clear Cookies & Site Logins", null, "Clear", pal, sepCol, false, R.drawable.ic_set_privacy) {
-            storage.requestClearData(StorageController.ClearFlags.COOKIES or StorageController.ClearFlags.SITE_SETTINGS)
-            Toast.makeText(this, "Cookies queued for scrub", Toast.LENGTH_SHORT).show()
-        }
-        addNavRow(c5, "Clear All Profile Site Data & Caches", null, "Purge", pal, sepCol, true, R.drawable.ic_set_reset) {
-            AlertDialog.Builder(this)
-                .setTitle("Clear All Site Data?")
-                .setMessage("Clears cookies, caches, site storage, and history for the active profile.")
-                .setPositiveButton("Clear All") { _, _ ->
-                    storage.clearHistory()
-                    storage.requestClearData(StorageController.ClearFlags.ALL)
-                    Toast.makeText(this, "All site data cleared", Toast.LENGTH_SHORT).show()
-                    render()
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
-        }
-        targetHost.addView(c5)
-    }
-
-    private fun renderShields(pal: ThemePalette, cardBg: Int, sepCol: Int) {
-        addSectionLabel("ADBLOCKER", pal)
-        val c1 = makeCard(cardBg, sepCol)
-        addToggleRow(c1, "Shields Enabled", "${storage.blockedAdsTotal} ads & trackers blocked", storage.settings.adblockEnabled, pal, sepCol, false) {
-            storage.settings.adblockEnabled = it
-            storage.saveSettings()
-        }
-        addToggleRow(c1, "Cosmetic Element Hiding", "Collapse ad banners & placeholders", storage.settings.cosmeticFiltering, pal, sepCol, false) {
-            storage.settings.cosmeticFiltering = it
-            storage.saveSettings()
-        }
-        addToggleRow(c1, "Anti-Adblock Bait Defusal", "Defuse adblock detection scripts", storage.settings.antiAdblockDefusal, pal, sepCol, false) {
-            storage.settings.antiAdblockDefusal = it
-            storage.saveSettings()
-        }
-        addToggleRow(c1, "Tracker & CNAME Blocking", "Block analytics & telemetry endpoints", storage.settings.trackerAndCnameBlocking, pal, sepCol, false) {
-            storage.settings.trackerAndCnameBlocking = it
-            storage.saveSettings()
-        }
-        addToggleRow(c1, "Block Ad Popups & Redirects", "Prevent unrequested popup tabs from ad domains", storage.settings.popupAndRedirectBlocking, pal, sepCol, true) {
-            storage.settings.popupAndRedirectBlocking = it
-            storage.saveSettings()
-        }
-        targetHost.addView(c1)
-
-        addSectionLabel("BLOCKING LEVEL", pal)
-        val c2 = makeCard(cardBg, sepCol)
-        addChoiceRow(c2, "Standard (Brave + EasyList)", storage.settings.adblockLevel == "standard", pal, sepCol, false) {
-            storage.settings.adblockLevel = "standard"
-            storage.saveSettings()
-            render()
-        }
-        addChoiceRow(c2, "Aggressive (uBlock Strict)", storage.settings.adblockLevel == "aggressive", pal, sepCol, false) {
-            storage.settings.adblockLevel = "aggressive"
-            storage.saveSettings()
-            render()
-        }
-        addChoiceRow(c2, "Disabled", storage.settings.adblockLevel == "off", pal, sepCol, true) {
-            storage.settings.adblockLevel = "off"
-            storage.saveSettings()
-            render()
-        }
-        targetHost.addView(c2)
-
-        addSectionLabel("ALLOWLIST & CUSTOM FILTERS", pal)
-        val c3 = makeCard(cardBg, sepCol)
-        addNavRow(c3, "Paused Sites Allowlist", "Hostnames with Shields paused", "${storage.settings.shieldsPausedHosts.lines().count { it.isNotBlank() }}", pal, sepCol, false) {
-            val et = EditText(this).apply {
-                setText(storage.settings.shieldsPausedHosts)
-                hint = "One hostname per line (e.g. example.com)"
-                minLines = 3
-            }
-            AlertDialog.Builder(this)
-                .setTitle("Paused Sites")
-                .setView(et)
-                .setPositiveButton("Save") { _, _ ->
-                    storage.settings.shieldsPausedHosts = et.text.toString()
-                    storage.saveSettings()
-                    render()
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
-        }
-        addNavRow(c3, "Custom uBlock / ABP Filters", "Supports ||domain.com^, @@||allow^, ##.selector", "${storage.settings.customFilters.lines().count { it.isNotBlank() }}", pal, sepCol, true) {
-            val et = EditText(this).apply {
-                setText(storage.settings.customFilters)
-                hint = "||ads.example.com^\n##.promo-banner"
-                minLines = 5
-            }
-            AlertDialog.Builder(this)
-                .setTitle("Custom Filter Rules")
-                .setView(et)
-                .setPositiveButton("Apply") { _, _ ->
-                    storage.settings.customFilters = et.text.toString()
-                    storage.saveSettings()
-                    render()
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
-        }
-        targetHost.addView(c3)
-    }
-
-    private fun renderProfiles(pal: ThemePalette, cardBg: Int, sepCol: Int) {
-        addSectionLabel("PROFILES", pal)
-        val c1 = makeCard(cardBg, sepCol)
-        storage.profiles.forEachIndexed { idx, prof ->
-            addChoiceRow(c1, prof.name, prof.id == storage.activeProfileId, pal, sepCol, idx == storage.profiles.lastIndex, swatchColor = try { Color.parseColor(prof.avatarColor) } catch (_: Exception) { pal.accentColor }) {
-                storage.switchProfile(prof.id)
-                render()
-            }
-        }
-        targetHost.addView(c1)
-
-        addSectionLabel("MANAGE PROFILES", pal)
-        val c2 = makeCard(cardBg, sepCol)
-        addNavRow(c2, "Create Profile", null, "+", pal, sepCol, storage.profiles.size <= 1, R.drawable.ic_set_profiles) {
-            val input = EditText(this).apply { hint = "Profile name (e.g. Work)" }
-            AlertDialog.Builder(this)
-                .setTitle("New Profile")
-                .setView(input)
-                .setPositiveButton("Create") { _, _ ->
-                    val name = input.text.toString().trim()
-                    if (name.isNotEmpty()) {
-                        storage.createProfile(name, "#8B5CF6")
-                        render()
+        when (route) {
+            "appearance" -> {
+                LynxionSectionLabel("THEME", pal)
+                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+                    listOf("system" to "System", "dark" to "Dark", "light" to "Light").forEachIndexed { i, (k, lbl) ->
+                        LynxionSettingsChoiceRow(lbl, s.themeMode == k, pal, showDivider = i < 2) { saveToggle { s.themeMode = k } }
                     }
                 }
-                .setNegativeButton("Cancel", null)
-                .show()
-        }
-        if (storage.profiles.size > 1) {
-            addNavRow(c2, "Delete Inactive Profile", "Remove a secondary profile", "", pal, sepCol, true, R.drawable.ic_set_reset) {
-                val others = storage.profiles.filter { it.id != storage.activeProfileId }
-                val names = others.map { it.name }.toTypedArray()
-                AlertDialog.Builder(this)
-                    .setTitle("Delete Profile")
-                    .setItems(names) { _, which ->
-                        storage.deleteProfile(others[which].id)
-                        render()
+                LynxionSectionLabel("ACCENT COLOR", pal)
+                val accents = listOf("blue" to "Blue", "purple" to "Purple", "pink" to "Pink", "red" to "Red", "orange" to "Orange", "yellow" to "Yellow", "green" to "Green", "graphite" to "Graphite")
+                val curAcc = when (s.accentColor.lowercase()) {
+                    "violet" -> "purple"; "emerald" -> "green"; "amber" -> "orange"; "rose" -> "pink"
+                    else -> s.accentColor.lowercase()
+                }
+                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+                    accents.forEachIndexed { i, (k, lbl) ->
+                        val (dot, _) = LynxionTheme.resolveAccent(k)
+                        LynxionSettingsChoiceRow(lbl, curAcc == k, pal, Color(dot), showDivider = i != accents.lastIndex) {
+                            saveToggle { s.accentColor = k }
+                        }
                     }
-                    .show()
-            }
-        }
-        targetHost.addView(c2)
-    }
-
-    private fun renderPasswords(pal: ThemePalette, cardBg: Int, sepCol: Int) {
-        addSectionLabel("SAVED LOGINS (KEYSTORE AES-GCM)", pal)
-        val c1 = makeCard(cardBg, sepCol)
-        if (storage.passwords.isEmpty()) {
-            addInfoRow(c1, "No saved passwords", "Logins submitted in Gecko or added below are encrypted locally.", pal, sepCol, false)
-        } else {
-            storage.passwords.forEach { p ->
-                addNavRow(c1, p.origin, p.username, "View", pal, sepCol, false, R.drawable.ic_set_passwords) {
-                    AlertDialog.Builder(this)
-                        .setTitle(p.origin)
-                        .setMessage("Username: ${p.username}\nPassword: ${p.password}")
-                        .setPositiveButton("Copy Password") { _, _ ->
-                            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("Password", p.password))
-                            Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
+                }
+                LynxionSectionLabel("TOOLBAR & TABS", pal)
+                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+                    LynxionSettingsToggleRow("Accent Tint Chrome", "Tint browser & settings backdrop with accent color", s.accentTint, { saveToggle { s.accentTint = it } }, backdrop, liquidGlass, pal, true)
+                    LynxionSettingsToggleRow("Show Home Button in Bottom Bar", "Display a Home icon inside the bottom URL pill", s.showHomeButton, { saveToggle { s.showHomeButton = it } }, backdrop, liquidGlass, pal, true)
+                    LynxionSettingsToggleRow("Auto-Minimize Bottom Dock", "Collapse URL bar smoothly when scrolling pages", s.compactDockOnScroll, { saveToggle { s.compactDockOnScroll = it } }, backdrop, liquidGlass, pal, true)
+                    LynxionSettingsToggleRow("Show New Tab Shortcuts", "Display quick shortcut tiles on lynxion://newtab", s.showNtpShortcuts, { saveToggle { s.showNtpShortcuts = it } }, backdrop, liquidGlass, pal, false)
+                }
+                LynxionSectionLabel("PAGE RENDERING & ZOOM", pal)
+                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+                    LynxionSettingsToggleRow("Load Images Automatically", "Load photos and media on web pages", s.loadsImages, { saveToggle { s.loadsImages = it } }, backdrop, liquidGlass, pal, true)
+                    val zooms = listOf(0.9 to "90%", 1.0 to "100% (Default)", 1.1 to "110%", 1.25 to "125%", 1.5 to "150%")
+                    zooms.forEachIndexed { i, (z, lbl) ->
+                        LynxionSettingsChoiceRow("Page Zoom: $lbl", kotlin.math.abs(s.defaultPageZoom - z) < 0.04, pal, showDivider = i != zooms.lastIndex) {
+                            saveToggle { s.defaultPageZoom = z }
                         }
-                        .setNegativeButton("Delete") { _, _ ->
-                            storage.deletePassword(p.id)
-                            render()
+                    }
+                }
+            }
+
+            "search" -> {
+                LynxionSectionLabel("DEFAULT SEARCH ENGINE", pal)
+                val engines = listOf("DuckDuckGo", "Brave", "Startpage", "Google", "Bing", "Kagi")
+                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+                    engines.forEachIndexed { i, e ->
+                        LynxionSettingsChoiceRow(e, s.searchEngine == e, pal, showDivider = i != engines.lastIndex) { saveToggle { s.searchEngine = e } }
+                    }
+                }
+            }
+
+            "performance" -> {
+                LynxionSectionLabel("VISUAL EFFECTS (KYANT0 ANDROIDLIQUIDGLASS)", pal)
+                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+                    LynxionSettingsToggleRow(
+                        "Liquid Glass UI",
+                        "Hardware-accelerated Kyant0 refractive blur, chromatic lens & Liquid toggles across the whole UI",
+                        s.liquidGlass,
+                        { saveToggle { s.liquidGlass = it } },
+                        backdrop, liquidGlass, pal, showDivider = false
+                    )
+                }
+                LynxionSectionLabel("MEMORY & SPEED", pal)
+                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+                    LynxionSettingsToggleRow("Throttle Inactive Background Tabs", "Reduce background CPU/timer activity on non-visible tabs", s.backgroundTabThrottling, { saveToggle { s.backgroundTabThrottling = it } }, backdrop, liquidGlass, pal, true)
+                    LynxionSettingsToggleRow("Preload Pages & Speculative DNS", "Pre-resolve links in background (lower privacy)", s.dnsPrefetch, { saveToggle { s.dnsPrefetch = it } }, backdrop, liquidGlass, pal, true)
+                    LynxionSettingsToggleRow("Smooth Scrolling", "Enable smooth inertial scrolling in GeckoView", s.smoothScrolling, { saveToggle { s.smoothScrolling = it } }, backdrop, liquidGlass, pal, false)
+                }
+            }
+
+            "startup" -> {
+                LynxionSectionLabel("STARTUP BEHAVIOR", pal)
+                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+                    LynxionSettingsChoiceRow("Open the New Tab page", !s.restoreSessionOnStartup, pal, showDivider = true) { saveToggle { s.restoreSessionOnStartup = false } }
+                    LynxionSettingsChoiceRow("Continue where you left off", s.restoreSessionOnStartup, pal, showDivider = false) { saveToggle { s.restoreSessionOnStartup = true } }
+                }
+            }
+
+            "privacy" -> {
+                LynxionSectionLabel("DATA & COOKIES", pal)
+                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+                    LynxionSettingsToggleRow("Save Cookies & Site Data", "Keep sessions logged in by default", s.saveCookiesAndData, { saveToggle { s.saveCookiesAndData = it } }, backdrop, liquidGlass, pal, true)
+                    LynxionSettingsToggleRow("Clear History & Caches on Exit", "Scrub history & caches when closing Lynxion", s.clearOnExit, { saveToggle { s.clearOnExit = it } }, backdrop, liquidGlass, pal, false)
+                }
+                LynxionSectionLabel("COOKIE POLICY", pal)
+                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+                    val pols = listOf("block_third_party" to "Block Third-Party Cookies", "allow_all" to "Allow All Cookies", "block_all" to "Block All Cookies")
+                    pols.forEachIndexed { i, (k, l) -> LynxionSettingsChoiceRow(l, s.cookiePolicy == k, pal, showDivider = i != pols.lastIndex) { saveToggle { s.cookiePolicy = k } } }
+                }
+                LynxionSectionLabel("NETWORK & TRACKING PROTECTION", pal)
+                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+                    LynxionSettingsToggleRow("HTTPS-Only Mode", "Upgrade HTTP requests to HTTPS automatically", s.httpsOnlyMode, { saveToggle { s.httpsOnlyMode = it } }, backdrop, liquidGlass, pal, true)
+                    LynxionSettingsToggleRow("Strip Tracking Parameters", "Remove fbclid, gclid, utm_* parameters", s.stripTrackingParams, { saveToggle { s.stripTrackingParams = it } }, backdrop, liquidGlass, pal, true)
+                    LynxionSettingsToggleRow("Strict Referrer Trimming", "Limit cross-origin Referer leakage", s.referrerTrimming, { saveToggle { s.referrerTrimming = it } }, backdrop, liquidGlass, pal, true)
+                    LynxionSettingsToggleRow("Block Ping & Beacons", "Drop navigator.sendBeacon & <a ping> telemetry", s.blockPingAndBeacon, { saveToggle { s.blockPingAndBeacon = it } }, backdrop, liquidGlass, pal, true)
+                    LynxionSettingsToggleRow("Send Global Privacy Control & DNT", "Advertise GPC = true and DNT = 1", s.doNotTrack, { saveToggle { s.doNotTrack = it } }, backdrop, liquidGlass, pal, false)
+                }
+                LynxionSectionLabel("FINGERPRINTING & VAULT", pal)
+                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+                    LynxionSettingsToggleRow("Resist Fingerprinting", "Mask hardwareConcurrency, DNT & GPC", s.resistFingerprinting, { saveToggle { s.resistFingerprinting = it } }, backdrop, liquidGlass, pal, true)
+                    LynxionSettingsToggleRow("Prevent WebRTC IP Leaks", "Force relay-only ICE transport policy", s.blockWebRtcLeak, { saveToggle { s.blockWebRtcLeak = it } }, backdrop, liquidGlass, pal, true)
+                    LynxionSettingsToggleRow("Spoof Timezone to UTC", "Report UTC timezone & Intl timeZone = UTC", s.spoofTimezoneUtc, { saveToggle { s.spoofTimezoneUtc = it } }, backdrop, liquidGlass, pal, true)
+                    LynxionSettingsToggleRow("Block Battery & Motion Sensors", "Disable Battery & Gamepad APIs", s.blockBatteryAndSensors, { saveToggle { s.blockBatteryAndSensors = it } }, backdrop, liquidGlass, pal, true)
+                    LynxionSettingsToggleRow("Enable JavaScript", "Allow websites to run scripts", s.javascriptEnabled, { saveToggle { s.javascriptEnabled = it } }, backdrop, liquidGlass, pal, true)
+                    LynxionSettingsToggleRow("Save Passwords (Keystore AES-GCM)", "Encrypt logins locally", s.savePasswords, { saveToggle { s.savePasswords = it } }, backdrop, liquidGlass, pal, true)
+                    LynxionSettingsToggleRow("Save Addresses (Keystore AES-GCM)", "Encrypt contact addresses locally", s.saveAddresses, { saveToggle { s.saveAddresses = it } }, backdrop, liquidGlass, pal, false)
+                }
+                LynxionSectionLabel("CLEAR BROWSING DATA", pal)
+                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+                    LynxionSettingsNavRow("Clear Browsing History", null, "${storage.history.size}", R.drawable.ic_set_history, pal, false, true, {
+                        storage.clearHistory(); onMutate(); Toast.makeText(this@SettingsActivity, "History cleared", Toast.LENGTH_SHORT).show()
+                    })
+                    LynxionSettingsNavRow("Clear Cookies & Site Logins", null, "Clear", R.drawable.ic_set_privacy, pal, false, true, {
+                        storage.requestClearData(StorageController.ClearFlags.COOKIES or StorageController.ClearFlags.SITE_SETTINGS)
+                        Toast.makeText(this@SettingsActivity, "Cookies queued for scrub", Toast.LENGTH_SHORT).show()
+                    })
+                    LynxionSettingsNavRow("Clear All Site Data & Caches", null, "Purge", R.drawable.ic_set_reset, pal, false, false, {
+                        AlertDialog.Builder(this@SettingsActivity)
+                            .setTitle("Clear All Site Data?")
+                            .setMessage("Clears cookies, caches, site storage, and history for the active profile.")
+                            .setPositiveButton("Clear All") { _, _ ->
+                                storage.clearHistory()
+                                storage.requestClearData(StorageController.ClearFlags.ALL)
+                                onMutate()
+                            }
+                            .setNegativeButton("Cancel", null)
+                            .show()
+                    })
+                }
+            }
+
+            "shields" -> {
+                LynxionSectionLabel("ADBLOCKER", pal)
+                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+                    LynxionSettingsToggleRow("Shields Enabled", "${storage.blockedAdsTotal} ads & trackers blocked", s.adblockEnabled, { saveToggle { s.adblockEnabled = it } }, backdrop, liquidGlass, pal, true)
+                    LynxionSettingsToggleRow("Cosmetic Element Hiding", "Collapse ad banners & placeholders", s.cosmeticFiltering, { saveToggle { s.cosmeticFiltering = it } }, backdrop, liquidGlass, pal, true)
+                    LynxionSettingsToggleRow("Anti-Adblock Bait Defusal", "Defuse adblock detector scripts", s.antiAdblockDefusal, { saveToggle { s.antiAdblockDefusal = it } }, backdrop, liquidGlass, pal, true)
+                    LynxionSettingsToggleRow("Tracker & CNAME Blocking", "Block analytics & telemetry endpoints", s.trackerAndCnameBlocking, { saveToggle { s.trackerAndCnameBlocking = it } }, backdrop, liquidGlass, pal, true)
+                    LynxionSettingsToggleRow("Block Ad Popups & Redirects", "Prevent unrequested popup tabs from ad domains", s.popupAndRedirectBlocking, { saveToggle { s.popupAndRedirectBlocking = it } }, backdrop, liquidGlass, pal, false)
+                }
+                LynxionSectionLabel("BLOCKING LEVEL", pal)
+                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+                    LynxionSettingsChoiceRow("Standard (Brave + EasyList)", s.adblockLevel == "standard", pal, showDivider = true) { saveToggle { s.adblockLevel = "standard" } }
+                    LynxionSettingsChoiceRow("Aggressive (uBlock Strict)", s.adblockLevel == "aggressive", pal, showDivider = true) { saveToggle { s.adblockLevel = "aggressive" } }
+                    LynxionSettingsChoiceRow("Disabled", s.adblockLevel == "off", pal, showDivider = false) { saveToggle { s.adblockLevel = "off" } }
+                }
+                LynxionSectionLabel("ALLOWLIST & CUSTOM FILTERS", pal)
+                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+                    LynxionSettingsNavRow("Paused Sites Allowlist", "Hostnames with Shields paused", "${s.shieldsPausedHosts.lines().count { it.isNotBlank() }}", R.drawable.ic_set_shields, pal, false, true, {
+                        val et = EditText(this@SettingsActivity).apply { setText(s.shieldsPausedHosts); hint = "example.com"; minLines = 3 }
+                        AlertDialog.Builder(this@SettingsActivity).setTitle("Paused Sites").setView(et)
+                            .setPositiveButton("Save") { _, _ -> saveToggle { s.shieldsPausedHosts = et.text.toString() } }
+                            .setNegativeButton("Cancel", null).show()
+                    })
+                    LynxionSettingsNavRow("Custom uBlock / ABP Filters", "Supports ||domain.com^, @@||allow^, ##.selector", "${s.customFilters.lines().count { it.isNotBlank() }}", R.drawable.ic_set_shields, pal, false, false, {
+                        val et = EditText(this@SettingsActivity).apply { setText(s.customFilters); hint = "||ads.example.com^\n##.promo"; minLines = 5 }
+                        AlertDialog.Builder(this@SettingsActivity).setTitle("Custom Filter Rules").setView(et)
+                            .setPositiveButton("Apply") { _, _ -> saveToggle { s.customFilters = et.text.toString() } }
+                            .setNegativeButton("Cancel", null).show()
+                    })
+                }
+            }
+
+            "profiles" -> {
+                LynxionSectionLabel("PROFILES", pal)
+                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+                    storage.profiles.forEachIndexed { i, prof ->
+                        val col = try { Color(android.graphics.Color.parseColor(prof.avatarColor)) } catch (_: Exception) { Color(pal.accentColor) }
+                        LynxionSettingsChoiceRow(prof.name, prof.id == storage.activeProfileId, pal, col, showDivider = i != storage.profiles.lastIndex) {
+                            storage.switchProfile(prof.id); onMutate()
                         }
-                        .setNeutralButton("Close", null)
-                        .show()
+                    }
+                }
+                LynxionSectionLabel("MANAGE PROFILES", pal)
+                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+                    LynxionSettingsNavRow("Create Profile", null, "+", R.drawable.ic_set_profiles, pal, false, storage.profiles.size > 1, {
+                        val input = EditText(this@SettingsActivity).apply { hint = "Profile name (e.g. Work)" }
+                        AlertDialog.Builder(this@SettingsActivity).setTitle("New Profile").setView(input)
+                            .setPositiveButton("Create") { _, _ ->
+                                val name = input.text.toString().trim()
+                                if (name.isNotEmpty()) { storage.createProfile(name, "#8B5CF6"); onMutate() }
+                            }.setNegativeButton("Cancel", null).show()
+                    })
+                    if (storage.profiles.size > 1) {
+                        LynxionSettingsNavRow("Delete Inactive Profile", "Remove a secondary profile", "", R.drawable.ic_set_reset, pal, false, false, {
+                            val others = storage.profiles.filter { it.id != storage.activeProfileId }
+                            AlertDialog.Builder(this@SettingsActivity).setTitle("Delete Profile")
+                                .setItems(others.map { it.name }.toTypedArray()) { _, w -> storage.deleteProfile(others[w].id); onMutate() }
+                                .show()
+                        })
+                    }
                 }
             }
-        }
-        addNavRow(c1, "Add Password Manually", null, "+", pal, sepCol, true) {
-            val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(48, 24, 48, 8) }
-            val orig = EditText(this).apply { hint = "Site (e.g. github.com)" }
-            val user = EditText(this).apply { hint = "Username or email" }
-            val pass = EditText(this).apply { hint = "Password" }
-            box.addView(orig); box.addView(user); box.addView(pass)
-            AlertDialog.Builder(this)
-                .setTitle("New Encrypted Password")
-                .setView(box)
-                .setPositiveButton("Save") { _, _ ->
-                    storage.savePassword(orig.text.toString().trim(), user.text.toString().trim(), pass.text.toString())
-                    render()
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
-        }
-        targetHost.addView(c1)
-    }
 
-    private fun renderAddresses(pal: ThemePalette, cardBg: Int, sepCol: Int) {
-        addSectionLabel("SAVED ADDRESSES (KEYSTORE AES-GCM)", pal)
-        val c1 = makeCard(cardBg, sepCol)
-        if (storage.addresses.isEmpty()) {
-            addInfoRow(c1, "No saved addresses", "Tap Add Address below to save one encrypted.", pal, sepCol, false)
-        } else {
-            storage.addresses.forEach { a ->
-                addNavRow(c1, a.fullName, "${a.street}, ${a.cityStateZip}", "Delete", pal, sepCol, false, R.drawable.ic_set_addresses) {
-                    storage.deleteAddress(a.id)
-                    render()
+            "passwords" -> {
+                LynxionSectionLabel("SAVED LOGINS (KEYSTORE AES-GCM)", pal)
+                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+                    storage.passwords.forEach { p ->
+                        LynxionSettingsNavRow(p.origin, p.username, "View", R.drawable.ic_set_passwords, pal, false, true, {
+                            AlertDialog.Builder(this@SettingsActivity).setTitle(p.origin)
+                                .setMessage("Username: ${p.username}\nPassword: ${p.password}")
+                                .setPositiveButton("Copy Password") { _, _ ->
+                                    (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Password", p.password))
+                                    Toast.makeText(this@SettingsActivity, "Copied", Toast.LENGTH_SHORT).show()
+                                }
+                                .setNegativeButton("Delete") { _, _ -> storage.deletePassword(p.id); onMutate() }
+                                .setNeutralButton("Close", null).show()
+                        })
+                    }
+                    LynxionSettingsNavRow("Add Password Manually", if (storage.passwords.isEmpty()) "No saved logins yet" else null, "+", R.drawable.ic_set_passwords, pal, false, false, {
+                        val box = LinearLayout(this@SettingsActivity).apply { orientation = LinearLayout.VERTICAL; setPadding(48, 24, 48, 8) }
+                        val orig = EditText(this@SettingsActivity).apply { hint = "Site (e.g. github.com)" }
+                        val user = EditText(this@SettingsActivity).apply { hint = "Username" }
+                        val pass = EditText(this@SettingsActivity).apply { hint = "Password" }
+                        box.addView(orig); box.addView(user); box.addView(pass)
+                        AlertDialog.Builder(this@SettingsActivity).setTitle("New Encrypted Password").setView(box)
+                            .setPositiveButton("Save") { _, _ -> storage.savePassword(orig.text.toString().trim(), user.text.toString().trim(), pass.text.toString()); onMutate() }
+                            .setNegativeButton("Cancel", null).show()
+                    })
                 }
             }
-        }
-        addNavRow(c1, "Add Address", null, "+", pal, sepCol, true) {
-            val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(48, 24, 48, 8) }
-            val n = EditText(this).apply { hint = "Full Name" }
-            val st = EditText(this).apply { hint = "Street Address" }
-            val csz = EditText(this).apply { hint = "City, State ZIP" }
-            val em = EditText(this).apply { hint = "Email / Phone" }
-            box.addView(n); box.addView(st); box.addView(csz); box.addView(em)
-            AlertDialog.Builder(this)
-                .setTitle("New Encrypted Address")
-                .setView(box)
-                .setPositiveButton("Save") { _, _ ->
-                    storage.saveAddress(n.text.toString(), st.text.toString(), csz.text.toString(), "", em.text.toString())
-                    render()
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
-        }
-        targetHost.addView(c1)
-    }
 
-    private fun renderBookmarks(pal: ThemePalette, cardBg: Int, sepCol: Int) {
-        addSectionLabel("SAVED BOOKMARKS (${storage.bookmarks.size})", pal)
-        val card = makeCard(cardBg, sepCol)
-        if (storage.bookmarks.isEmpty()) {
-            addInfoRow(card, "No bookmarks yet", "Open the menu on any page and tap ☆ to bookmark it.", pal, sepCol, true)
-        } else {
-            storage.bookmarks.forEachIndexed { i, b ->
-                addNavRow(card, b.title, b.url, "Open", pal, sepCol, i == storage.bookmarks.lastIndex, R.drawable.ic_set_bookmarks) {
-                    AlertDialog.Builder(this)
-                        .setTitle(b.title)
-                        .setMessage(b.url)
-                        .setPositiveButton("Open Tab") { _, _ -> openUrlInBrowser(b.url) }
-                        .setNegativeButton("Remove") { _, _ ->
-                            storage.removeBookmark(b.url)
-                            render()
+            "addresses" -> {
+                LynxionSectionLabel("SAVED ADDRESSES (KEYSTORE AES-GCM)", pal)
+                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+                    storage.addresses.forEach { a ->
+                        LynxionSettingsNavRow(a.fullName, "${a.street}, ${a.cityStateZip}", "Delete", R.drawable.ic_set_addresses, pal, false, true, {
+                            storage.deleteAddress(a.id); onMutate()
+                        })
+                    }
+                    LynxionSettingsNavRow("Add Address", if (storage.addresses.isEmpty()) "No saved addresses yet" else null, "+", R.drawable.ic_set_addresses, pal, false, false, {
+                        val box = LinearLayout(this@SettingsActivity).apply { orientation = LinearLayout.VERTICAL; setPadding(48, 24, 48, 8) }
+                        val n = EditText(this@SettingsActivity).apply { hint = "Full Name" }
+                        val st = EditText(this@SettingsActivity).apply { hint = "Street Address" }
+                        val csz = EditText(this@SettingsActivity).apply { hint = "City, State ZIP" }
+                        val em = EditText(this@SettingsActivity).apply { hint = "Email / Phone" }
+                        box.addView(n); box.addView(st); box.addView(csz); box.addView(em)
+                        AlertDialog.Builder(this@SettingsActivity).setTitle("New Encrypted Address").setView(box)
+                            .setPositiveButton("Save") { _, _ -> storage.saveAddress(n.text.toString(), st.text.toString(), csz.text.toString(), "", em.text.toString()); onMutate() }
+                            .setNegativeButton("Cancel", null).show()
+                    })
+                }
+            }
+
+            "history" -> {
+                LynxionSectionLabel("HISTORY (${storage.history.size})", pal)
+                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+                    if (storage.history.isEmpty()) {
+                        Text("No history recorded yet.", color = Color(pal.textMuted), fontFamily = LynxionFont, fontSize = 14.sp, modifier = Modifier.padding(16.dp))
+                    } else {
+                        LynxionSettingsNavRow("Clear Browsing History", "Erase all ${storage.history.size} recorded entries", "Clear", R.drawable.ic_set_reset, pal, false, true, {
+                            storage.clearHistory(); onMutate()
+                        })
+                        val rec = storage.history.take(40)
+                        rec.forEachIndexed { i, h ->
+                            LynxionSettingsNavRow(h.title, h.url, "Open", R.drawable.ic_set_history, pal, false, i != rec.lastIndex, { openUrlInBrowser(h.url) })
                         }
-                        .setNeutralButton("Close", null)
-                        .show()
+                    }
+                }
+            }
+
+            "languages" -> {
+                LynxionSectionLabel("PREFERRED LANGUAGE", pal)
+                val langs = listOf("en-US" to "English (US)", "en-GB" to "English (UK)", "es-ES" to "Español", "fr-FR" to "Français", "de-DE" to "Deutsch", "ja-JP" to "日本語")
+                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+                    langs.forEachIndexed { i, (c, l) -> LynxionSettingsChoiceRow(l, s.preferredLanguage == c, pal, showDivider = i != langs.lastIndex) { saveToggle { s.preferredLanguage = c } } }
+                }
+            }
+
+            "accessibility" -> {
+                LynxionSectionLabel("VISUAL & MOTION", pal)
+                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+                    LynxionSettingsToggleRow("Reduce Motion & Web Animations", "Minimize CSS transitions & motion on websites", s.reduceMotion, { saveToggle { s.reduceMotion = it } }, backdrop, liquidGlass, pal, true)
+                    LynxionSettingsToggleRow("High-Contrast Web Boost", "Boost page visual contrast & readability", s.highContrastWeb, { saveToggle { s.highContrastWeb = it } }, backdrop, liquidGlass, pal, false)
+                }
+                LynxionSectionLabel("MINIMUM FONT SIZE", pal)
+                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+                    val sizes = listOf(0 to "None", 9 to "9 px", 11 to "11 px", 13 to "13 px", 15 to "15 px")
+                    sizes.forEachIndexed { i, (sz, l) -> LynxionSettingsChoiceRow(l, s.minimumFontSize == sz, pal, showDivider = i != sizes.lastIndex) { saveToggle { s.minimumFontSize = sz } } }
+                }
+            }
+
+            "extensions" -> {
+                LynxionSectionLabel("BUILT-IN GECKO WEBEXTENSIONS", pal)
+                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp).padding(16.dp)) {
+                    Text("Lynxion Shields Engine (Active)", color = Color(pal.textPrimary), fontFamily = LynxionFont, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(4.dp))
+                    Text("Manifest V2 webRequest blocker, cosmetic CSS hiding, LibreWolf RFP, Reader View & Media Bridge.", color = Color(pal.textMuted), fontFamily = LynxionFont, fontSize = 12.5.sp)
+                }
+            }
+
+            "experiments" -> {
+                LynxionSectionLabel("TAB GRID & LAYOUT", pal)
+                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+                    LynxionSettingsChoiceRow("2-Column Tab Grid", s.tabGridColumns == 2, pal, showDivider = true) { saveToggle { s.tabGridColumns = 2 } }
+                    LynxionSettingsChoiceRow("3-Column Compact Tab Grid", s.tabGridColumns == 3, pal, showDivider = false) { saveToggle { s.tabGridColumns = 3 } }
+                }
+                LynxionSectionLabel("FEATURE FLAGS", pal)
+                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+                    LynxionSettingsToggleRow("Extra Features (Arc Command Palette)", "Quick command switcher accessible from menu & Ctrl+K", s.extraCommandPalette, { saveToggle { s.extraCommandPalette = it } }, backdrop, liquidGlass, pal, true)
+                    LynxionSettingsToggleRow("Extra Features (Reader View)", "Distraction-free article reader from Menu", s.readerViewExperiment, { saveToggle { s.readerViewExperiment = it } }, backdrop, liquidGlass, pal, true)
+                    LynxionSettingsToggleRow("Media Player (Popup + New Tab Card)", "Floating media controller & New Tab audio controls", s.mediaPlayerEnabled, { saveToggle { s.mediaPlayerEnabled = it } }, backdrop, liquidGlass, pal, true)
+                    LynxionSettingsToggleRow("Media Downloader", "Extract and download page audio/video streams", s.mediaDownloader, { saveToggle { s.mediaDownloader = it } }, backdrop, liquidGlass, pal, true)
+                    LynxionSettingsToggleRow("DRM Support (EME / Widevine)", "Enable protected DRM playback in GeckoView", s.drmSupport, { saveToggle { s.drmSupport = it } }, backdrop, liquidGlass, pal, true)
+                    LynxionSettingsToggleRow("Desktop Mode Default", "Load desktop sites by default on new tabs", s.desktopModeDefault, { saveToggle { s.desktopModeDefault = it } }, backdrop, liquidGlass, pal, true)
+                    LynxionSettingsToggleRow("Experimental WebExtensions Section", "Expose Extensions section in Settings", s.extensionsEnabled, { saveToggle { s.extensionsEnabled = it } }, backdrop, liquidGlass, pal, false)
+                }
+            }
+
+            "system" -> {
+                LynxionSectionLabel("DEVELOPER TOOLS & ENGINE", pal)
+                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+                    LynxionSettingsToggleRow("Remote USB Gecko Debugging", "Allow Firefox DevTools debugging over ADB", s.remoteDebugging, { saveToggle { s.remoteDebugging = it } }, backdrop, liquidGlass, pal, true)
+                    LynxionSettingsNavRow("Browser Experiments & Flags", "Configure Tab Grid, Reader, Media & DRM", "", R.drawable.ic_set_experiments, pal, false, true, { onNavigate("experiments") })
+                    LynxionSettingsNavRow("Open lynxion://newtab", "Start page with Customize Lynxion panel", "Open", R.drawable.ic_set_system, pal, false, false, { openUrlInBrowser("lynxion://newtab") })
+                }
+            }
+
+            "reset" -> {
+                LynxionSectionLabel("RESET SETTINGS", pal)
+                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+                    LynxionSettingsNavRow("Restore Settings to Original Defaults", "Resets theme, privacy toggles, adblock & flags while keeping bookmarks and profiles.", "Reset", R.drawable.ic_set_reset, pal, false, false, {
+                        AlertDialog.Builder(this@SettingsActivity)
+                            .setTitle("Reset All Settings?")
+                            .setMessage("Restores default theme, privacy hardening, search engine, and experimental flags.")
+                            .setPositiveButton("Reset") { _, _ ->
+                                storage.resetSettingsToDefaults()
+                                Toast.makeText(this@SettingsActivity, "Settings restored", Toast.LENGTH_SHORT).show()
+                                onMutate()
+                            }.setNegativeButton("Cancel", null).show()
+                    })
+                }
+            }
+
+            "about" -> {
+                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp).padding(18.dp)) {
+                    Image(
+                        painter = painterResource(if (pal.light) R.drawable.logo_light else R.drawable.logo_dark),
+                        contentDescription = "Lynxion",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.height(40.dp)
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text("Nebulynx Lynxion Version ${LynxionTheme.VERSION} · ${LynxionTheme.STAGE_LABEL}", color = Color(pal.textPrimary), fontFamily = LynxionFont, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(4.dp))
+                    Text("Mozilla GeckoView Engine · Kyant0 Liquid Glass UI & Native iOS Settings\n${LynxionTheme.COPYRIGHT}", color = Color(pal.textMuted), fontFamily = LynxionFont, fontSize = 12.5.sp)
+                }
+                LynxionSectionLabel("UPDATES", pal)
+                Column(Modifier.fillMaxWidth().lynxionGlassSurface(backdrop, liquidGlass, pal, cornerRadius = 18.dp)) {
+                    LynxionSettingsNavRow("Check for GitHub Releases", "github.com/NebulynxTechnologies/browser", updateStatusText, R.drawable.ic_set_about, pal, false, true, {
+                        onUpdateStatus("Checking...")
+                        ioExecutor.execute {
+                            val msg = queryGitHubUpdateStatus()
+                            runOnUiThread {
+                                onUpdateStatus(msg)
+                                Toast.makeText(this@SettingsActivity, msg, Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    })
+                    LynxionSettingsToggleRow("Auto-check GitHub Releases", "Periodically check releases on NebulynxTechnologies/browser", s.autoUpdateEnabled, { saveToggle { s.autoUpdateEnabled = it } }, backdrop, liquidGlass, pal, false)
                 }
             }
         }
-        targetHost.addView(card)
-    }
-
-    private fun renderHistory(pal: ThemePalette, cardBg: Int, sepCol: Int) {
-        addSectionLabel("HISTORY (${storage.history.size})", pal)
-        val card = makeCard(cardBg, sepCol)
-        if (storage.history.isEmpty()) {
-            addInfoRow(card, "No history recorded yet", "Visited pages in normal tabs will appear here.", pal, sepCol, true)
-        } else {
-            addNavRow(card, "Clear Browsing History", "Erase all ${storage.history.size} recorded entries", "Clear", pal, sepCol, false, R.drawable.ic_set_reset) {
-                storage.clearHistory()
-                render()
-            }
-            val recent = storage.history.take(40)
-            recent.forEachIndexed { i, h ->
-                addNavRow(card, h.title, h.url, "Open", pal, sepCol, i == recent.lastIndex, R.drawable.ic_set_history) {
-                    openUrlInBrowser(h.url)
-                }
-            }
-        }
-        targetHost.addView(card)
-    }
-
-    private fun renderDownloads(pal: ThemePalette, cardBg: Int, sepCol: Int) {
-        addSectionLabel("DOWNLOAD PREFERENCES", pal)
-        val pCard = makeCard(cardBg, sepCol)
-        addToggleRow(pCard, "Ask Where to Save Files", "Confirm filename before enqueueing downloads", storage.settings.askWhereToSave, pal, sepCol, false) {
-            storage.settings.askWhereToSave = it
-            storage.saveSettings()
-        }
-        addNavRow(pCard, "Clear Download History List", null, "Clear", pal, sepCol, true, R.drawable.ic_set_reset) {
-            storage.clearDownloads()
-            render()
-        }
-        targetHost.addView(pCard)
-
-        addSectionLabel("RECENT DOWNLOADS (${storage.downloads.size})", pal)
-        val dCard = makeCard(cardBg, sepCol)
-        if (storage.downloads.isEmpty()) {
-            addInfoRow(dCard, "No downloads yet", "Downloaded files appear here automatically.", pal, sepCol, true)
-        } else {
-            val recent = storage.downloads.take(30)
-            recent.forEachIndexed { i, dl ->
-                addInfoRow(dCard, "${dl.filename} · ${dl.status}", dl.url, pal, sepCol, i == recent.lastIndex)
-            }
-        }
-        targetHost.addView(dCard)
-    }
-
-    private fun renderLanguages(pal: ThemePalette, cardBg: Int, sepCol: Int) {
-        addSectionLabel("PREFERRED LANGUAGE", pal)
-        val card = makeCard(cardBg, sepCol)
-        val langs = listOf(
-            "en-US" to "English (United States)",
-            "en-GB" to "English (United Kingdom)",
-            "es-ES" to "Español",
-            "fr-FR" to "Français",
-            "de-DE" to "Deutsch",
-            "ja-JP" to "日本語"
-        )
-        langs.forEachIndexed { i, (code, label) ->
-            addChoiceRow(card, label, storage.settings.preferredLanguage == code, pal, sepCol, i == langs.lastIndex) {
-                storage.settings.preferredLanguage = code
-                storage.saveSettings()
-                render()
-            }
-        }
-        targetHost.addView(card)
-    }
-
-    private fun renderAccessibility(pal: ThemePalette, cardBg: Int, sepCol: Int) {
-        addSectionLabel("VISUAL & MOTION", pal)
-        val c1 = makeCard(cardBg, sepCol)
-        addToggleRow(c1, "Reduce Motion & Web Animations", "Minimize CSS transitions & motion on websites", storage.settings.reduceMotion, pal, sepCol, false) {
-            storage.settings.reduceMotion = it
-            storage.saveSettings()
-        }
-        addToggleRow(c1, "High-Contrast Web Boost", "Boost page visual contrast & readability", storage.settings.highContrastWeb, pal, sepCol, true) {
-            storage.settings.highContrastWeb = it
-            storage.saveSettings()
-        }
-        targetHost.addView(c1)
-
-        addSectionLabel("MINIMUM FONT SIZE", pal)
-        val c2 = makeCard(cardBg, sepCol)
-        val sizes = listOf(0 to "None", 9 to "9 px", 11 to "11 px", 13 to "13 px", 15 to "15 px")
-        sizes.forEachIndexed { i, (sz, label) ->
-            addChoiceRow(c2, label, storage.settings.minimumFontSize == sz, pal, sepCol, i == sizes.lastIndex) {
-                storage.settings.minimumFontSize = sz
-                storage.saveSettings()
-                render()
-            }
-        }
-        targetHost.addView(c2)
-    }
-
-    private fun renderExtensions(pal: ThemePalette, cardBg: Int, sepCol: Int) {
-        addSectionLabel("BUILT-IN GECKO WEBEXTENSIONS", pal)
-        val c1 = makeCard(cardBg, sepCol)
-        addInfoRow(
-            c1,
-            "Lynxion Shields Engine (Active)",
-            "Manifest V2 webRequest blocker, cosmetic CSS hiding, LibreWolf RFP, Reader View & Media Bridge.",
-            pal, sepCol, true
-        )
-        targetHost.addView(c1)
-    }
-
-    private fun renderExperiments(pal: ThemePalette, cardBg: Int, sepCol: Int) {
-        addSectionLabel("TAB GRID & LAYOUT", pal)
-        val c1 = makeCard(cardBg, sepCol)
-        addChoiceRow(c1, "2-Column Tab Grid", storage.settings.tabGridColumns == 2, pal, sepCol, false) {
-            storage.settings.tabGridColumns = 2
-            storage.saveSettings()
-            render()
-        }
-        addChoiceRow(c1, "3-Column Compact Tab Grid", storage.settings.tabGridColumns == 3, pal, sepCol, true) {
-            storage.settings.tabGridColumns = 3
-            storage.saveSettings()
-            render()
-        }
-        targetHost.addView(c1)
-
-        addSectionLabel("FEATURE FLAGS (DESKTOP PARITY)", pal)
-        val c2 = makeCard(cardBg, sepCol)
-        addToggleRow(c2, "Extra Features (Arc Command Palette)", "Quick command switcher accessible from menu & omnibox", storage.settings.extraCommandPalette, pal, sepCol, false) {
-            storage.settings.extraCommandPalette = it
-            storage.saveSettings()
-        }
-        addToggleRow(c2, "Extra Features (Reader View)", "Enable distraction-free Reader View from Menu", storage.settings.readerViewExperiment, pal, sepCol, false) {
-            storage.settings.readerViewExperiment = it
-            storage.saveSettings()
-        }
-        addToggleRow(c2, "Media Player (Popup + New Tab Card)", "Floating media controller & New Tab audio controls", storage.settings.mediaPlayerEnabled, pal, sepCol, false) {
-            storage.settings.mediaPlayerEnabled = it
-            storage.saveSettings()
-        }
-        addToggleRow(c2, "Media Downloader", "Extract and download page audio/video streams", storage.settings.mediaDownloader, pal, sepCol, false) {
-            storage.settings.mediaDownloader = it
-            storage.saveSettings()
-        }
-        addToggleRow(c2, "DRM Support (EME / Widevine)", "Enable protected DRM playback in GeckoView", storage.settings.drmSupport, pal, sepCol, false) {
-            storage.settings.drmSupport = it
-            storage.saveSettings()
-        }
-        addToggleRow(c2, "Desktop Mode Default", "Load desktop sites by default on new tabs", storage.settings.desktopModeDefault, pal, sepCol, false) {
-            storage.settings.desktopModeDefault = it
-            storage.saveSettings()
-        }
-        addToggleRow(c2, "Experimental WebExtensions Section", "Expose Extensions section in Settings", storage.settings.extensionsEnabled, pal, sepCol, true) {
-            storage.settings.extensionsEnabled = it
-            storage.saveSettings()
-        }
-        targetHost.addView(c2)
-    }
-
-    private fun renderSystem(pal: ThemePalette, cardBg: Int, sepCol: Int) {
-        addSectionLabel("DEVELOPER TOOLS & ENGINE", pal)
-        val c1 = makeCard(cardBg, sepCol)
-        addToggleRow(c1, "Remote USB Gecko Debugging", "Allow Firefox DevTools remote debugging over ADB", storage.settings.remoteDebugging, pal, sepCol, false) {
-            storage.settings.remoteDebugging = it
-            storage.saveSettings()
-        }
-        addNavRow(c1, "Browser Experiments & Flags", "Configure Tab Grid, Reader, Media & DRM", "", pal, sepCol, true, R.drawable.ic_set_experiments) {
-            pushRoute("experiments")
-        }
-        targetHost.addView(c1)
-
-        addSectionLabel("INTERNAL PAGES (lynxion://)", pal)
-        val c2 = makeCard(cardBg, sepCol)
-        addNavRow(c2, "Open lynxion://newtab", "Start page with Customize Lynxion panel", "Open", pal, sepCol, true) {
-            openUrlInBrowser("lynxion://newtab")
-        }
-        targetHost.addView(c2)
-    }
-
-    private fun renderReset(pal: ThemePalette, cardBg: Int, sepCol: Int) {
-        addSectionLabel("RESET SETTINGS", pal)
-        val card = makeCard(cardBg, sepCol)
-        addNavRow(
-            card,
-            "Restore Settings to Original Defaults",
-            "Resets theme, search engine, privacy toggles, adblock & flags while keeping bookmarks and profiles.",
-            "Reset",
-            pal, sepCol, true, R.drawable.ic_set_reset
-        ) {
-            AlertDialog.Builder(this)
-                .setTitle("Reset All Settings?")
-                .setMessage("Restores default theme, privacy hardening, search engine, and experimental flags.")
-                .setPositiveButton("Reset") { _, _ ->
-                    storage.resetSettingsToDefaults()
-                    Toast.makeText(this, "Settings restored to defaults", Toast.LENGTH_SHORT).show()
-                    render()
-                }
-                .setNegativeButton("Cancel", null)
-                .show()
-        }
-        targetHost.addView(card)
-    }
-
-    private fun renderAbout(pal: ThemePalette, cardBg: Int, sepCol: Int) {
-        val d = density()
-        val hero = makeCard(cardBg, sepCol)
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding((18 * d).toInt(), (18 * d).toInt(), (18 * d).toInt(), (18 * d).toInt())
-        }
-        val logo = ImageView(this).apply {
-            setImageResource(if (pal.light) R.drawable.logo_light else R.drawable.logo_dark)
-            scaleType = ImageView.ScaleType.FIT_START
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, (40 * d).toInt())
-        }
-        box.addView(logo)
-        box.addView(TextView(this).apply {
-            text = "Nebulynx Lynxion Version ${LynxionTheme.VERSION} · ${LynxionTheme.STAGE_LABEL}"
-            textSize = 15f
-            typeface = outfitTypeface
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(pal.textPrimary)
-            setPadding(0, (10 * d).toInt(), 0, (4 * d).toInt())
-        })
-        box.addView(TextView(this).apply {
-            text = "Mozilla GeckoView Engine · Floating Glass UI & Native iOS Settings\n${LynxionTheme.COPYRIGHT}"
-            textSize = 12.5f
-            typeface = outfitTypeface
-            setTextColor(pal.textMuted)
-        })
-        hero.addView(box)
-        targetHost.addView(hero)
-
-        addSectionLabel("UPDATES", pal)
-        val updCard = makeCard(cardBg, sepCol)
-        val statusHolder = arrayOf<TextView?>(null)
-        addNavRow(updCard, "Check for GitHub Releases", "github.com/NebulynxTechnologies/browser", "Check", pal, sepCol, false, R.drawable.ic_set_about) {
-            statusHolder[0]?.text = "Checking..."
-            ioExecutor.execute {
-                val msg = queryGitHubUpdateStatus()
-                runOnUiThread {
-                    statusHolder[0]?.text = msg
-                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-                }
-            }
-        }
-        statusHolder[0] = updCard.findViewWithTag("valTag")
-        addToggleRow(updCard, "Auto-check GitHub Releases", "Periodically check releases on NebulynxTechnologies/browser", storage.settings.autoUpdateEnabled, pal, sepCol, true) {
-            storage.settings.autoUpdateEnabled = it
-            storage.saveSettings()
-        }
-        targetHost.addView(updCard)
     }
 
     private fun queryGitHubUpdateStatus(): String {
@@ -1373,250 +955,5 @@ class SettingsActivity : AppCompatActivity() {
         } catch (_: Exception) {
             "Offline"
         }
-    }
-
-    // ---------- iOS Grouped Inset Building Blocks ----------
-
-    private fun themeLabel(m: String): String = when (m.lowercase()) {
-        "dark" -> "Dark"
-        "light" -> "Light"
-        else -> "System"
-    }
-
-    private fun addSectionLabel(text: String, pal: ThemePalette) {
-        val d = density()
-        val tv = TextView(this).apply {
-            this.text = text
-            textSize = 12f
-            typeface = outfitTypeface
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(pal.textMuted)
-            letterSpacing = 0.06f
-            setPadding((14 * d).toInt(), (16 * d).toInt(), 0, (6 * d).toInt())
-        }
-        targetHost.addView(tv)
-    }
-
-    private fun makeCard(cardBg: Int, sepCol: Int): LinearLayout {
-        val d = density()
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = LiquidGlass.cardDrawable(palette(), storage.settings.liquidGlass, 16f, d, elevated = false)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-        }
-    }
-
-    private fun addDivider(card: LinearLayout, sepCol: Int, startMarginDp: Float = 16f) {
-        val d = density()
-        card.addView(View(this).apply {
-            setBackgroundColor(sepCol)
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, (0.7f * d).toInt().coerceAtLeast(1)).apply {
-                marginStart = (startMarginDp * d).toInt()
-            }
-        })
-    }
-
-    private fun chevronView(pal: ThemePalette): TextView = TextView(this).apply {
-        text = "›"
-        textSize = 20f
-        setTextColor(pal.textMuted)
-        setPadding((6 * density()).toInt(), 0, 0, 0)
-    }
-
-    private fun addNavRow(
-        card: LinearLayout,
-        title: String,
-        subtitle: String?,
-        valueLabel: String,
-        pal: ThemePalette,
-        sepCol: Int,
-        isLast: Boolean,
-        iconRes: Int? = null,
-        onClick: () -> Unit
-    ) {
-        val d = density()
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding((16 * d).toInt(), (13 * d).toInt(), (14 * d).toInt(), (13 * d).toInt())
-            isClickable = true
-            isFocusable = true
-            setOnClickListener { onClick() }
-        }
-        if (iconRes != null) {
-            // Crisp borderless icon next to the settings title (zero background)
-            val icon = ImageView(this).apply {
-                setImageResource(iconRes)
-                setColorFilter(pal.textPrimary)
-                alpha = 0.85f
-                background = null
-                layoutParams = LinearLayout.LayoutParams((20 * d).toInt(), (20 * d).toInt()).apply {
-                    marginEnd = (13 * d).toInt()
-                }
-            }
-            row.addView(icon)
-        }
-        val textCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        textCol.addView(TextView(this).apply {
-            text = title
-            textSize = 15.5f
-            typeface = outfitTypeface
-            setTextColor(pal.textPrimary)
-        })
-        if (!subtitle.isNullOrBlank()) {
-            textCol.addView(TextView(this).apply {
-                text = subtitle
-                textSize = 12.5f
-                typeface = outfitTypeface
-                setTextColor(pal.textMuted)
-            })
-        }
-        row.addView(textCol)
-        if (valueLabel.isNotBlank()) {
-            row.addView(TextView(this).apply {
-                tag = "valTag"
-                text = valueLabel
-                textSize = 14.5f
-                typeface = outfitTypeface
-                setTextColor(pal.textMuted)
-            })
-        }
-        row.addView(chevronView(pal))
-        card.addView(row)
-        if (!isLast) addDivider(card, sepCol, if (iconRes != null) 49f else 16f)
-    }
-
-    private fun addToggleRow(
-        card: LinearLayout,
-        title: String,
-        subtitle: String?,
-        checked: Boolean,
-        pal: ThemePalette,
-        sepCol: Int,
-        isLast: Boolean,
-        onToggle: (Boolean) -> Unit
-    ) {
-        val d = density()
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding((16 * d).toInt(), (11 * d).toInt(), (14 * d).toInt(), (11 * d).toInt())
-        }
-        val textCol = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = (10 * d).toInt()
-            }
-        }
-        textCol.addView(TextView(this).apply {
-            text = title
-            textSize = 15.5f
-            typeface = outfitTypeface
-            setTextColor(pal.textPrimary)
-        })
-        if (!subtitle.isNullOrBlank()) {
-            textCol.addView(TextView(this).apply {
-                text = subtitle
-                textSize = 12f
-                typeface = outfitTypeface
-                setTextColor(pal.textMuted)
-            })
-        }
-        val sw = MaterialSwitch(this).apply {
-            isChecked = checked
-            val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
-            val trackCols = intArrayOf(Color.parseColor("#34C759"), if (pal.light) Color.parseColor("#D1D1D6") else Color.parseColor("#39393D"))
-            trackTintList = ColorStateList(states, trackCols)
-            thumbTintList = ColorStateList.valueOf(Color.WHITE)
-            setOnCheckedChangeListener { _, b -> onToggle(b) }
-        }
-        row.addView(textCol)
-        row.addView(sw)
-        card.addView(row)
-        if (!isLast) addDivider(card, sepCol)
-    }
-
-    private fun addChoiceRow(
-        card: LinearLayout,
-        title: String,
-        selected: Boolean,
-        pal: ThemePalette,
-        sepCol: Int,
-        isLast: Boolean,
-        swatchColor: Int? = null,
-        onClick: () -> Unit
-    ) {
-        val d = density()
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding((16 * d).toInt(), (13.5f * d).toInt(), (16 * d).toInt(), (13.5f * d).toInt())
-            isClickable = true
-            isFocusable = true
-            setOnClickListener { onClick() }
-        }
-        if (swatchColor != null) {
-            row.addView(View(this).apply {
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(swatchColor)
-                }
-                layoutParams = LinearLayout.LayoutParams((16 * d).toInt(), (16 * d).toInt()).apply {
-                    marginEnd = (12 * d).toInt()
-                }
-            })
-        }
-        row.addView(TextView(this).apply {
-            text = title
-            textSize = 15.5f
-            typeface = outfitTypeface
-            setTextColor(pal.textPrimary)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        })
-        if (selected) {
-            row.addView(TextView(this).apply {
-                text = "✓"
-                textSize = 17f
-                setTypeface(typeface, Typeface.BOLD)
-                setTextColor(pal.accentColor)
-            })
-        }
-        card.addView(row)
-        if (!isLast) addDivider(card, sepCol)
-    }
-
-    private fun addInfoRow(
-        card: LinearLayout,
-        title: String,
-        subtitle: String,
-        pal: ThemePalette,
-        sepCol: Int,
-        isLast: Boolean
-    ) {
-        val d = density()
-        val col = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding((16 * d).toInt(), (13 * d).toInt(), (16 * d).toInt(), (13 * d).toInt())
-        }
-        col.addView(TextView(this).apply {
-            text = title
-            textSize = 15f
-            typeface = outfitTypeface
-            setTextColor(pal.textPrimary)
-        })
-        col.addView(TextView(this).apply {
-            text = subtitle
-            textSize = 12.5f
-            typeface = outfitTypeface
-            setTextColor(pal.textMuted)
-        })
-        card.addView(col)
-        if (!isLast) addDivider(card, sepCol)
     }
 }
